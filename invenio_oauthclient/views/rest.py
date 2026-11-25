@@ -33,6 +33,12 @@ from .common import (
 )
 
 
+def _get_rest_redirect_url(kind: str) -> str:
+    return current_app.config.get(
+        f"OAUTHCLIENT_REST_DEFAULT_{kind.upper()}_REDIRECT_URL", "/"
+    )
+
+
 def response_handler(url: str, payload: dict | None = None):
     scheme, netloc, path, query, fragment = urlsplit(url)
     qs = parse_qs(query)
@@ -68,7 +74,7 @@ def oauth_authorize(remote_app: RemoteApp):
         return redirect(to_url)
 
     return response_handler(
-        "/",  # TODO
+        _get_rest_redirect_url("authorized"),
         payload={
             "message": _("Successfully authorized."),
             "code": 200,
@@ -87,7 +93,7 @@ def register(remote_app: RemoteApp):
 
     if not form.is_submitted():
         return response_handler(
-            "/",  # TODO
+            _get_rest_redirect_url("signup"),
             payload={
                 "form": form.to_dict(),
                 "remote": remote_app.name,
@@ -135,5 +141,6 @@ def disconnect(remote_app: RemoteApp):
 
     db.session.commit()
     return response_handler(
-        "/", payload={"message": _("Successfully disconnected"), "code": 200}  # TODO
+        _get_rest_redirect_url("disconnect"),
+        payload={"message": _("Successfully disconnected"), "code": 200},
     )
