@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 from abc import ABC
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
-from typing import Callable
 
 from authlib.integrations.flask_client import FlaskOAuth2App, OAuth
 from authlib.oauth2.client import OAuth2Client
@@ -72,7 +72,10 @@ class RemoteApp(ABC):
             return self._hidden
 
     def register(self, oauth: OAuth) -> FlaskOAuth2App:
-        # TODO use server_metadata if not server_metadata_url
+        # Drop unset metadata values so that, e.g., an empty ``userinfo_endpoint``
+        # default does not get spread into ``oauth.register`` (which would break
+        # ``client.userinfo()`` on providers using fixed ``server_metadata``).
+        metadata = {key: value for key, value in self.server_metadata.items() if value}
         self.client = oauth.register(
             self.name,
             overwrite=False,
@@ -84,7 +87,7 @@ class RemoteApp(ABC):
                 **self.client_kwargs,
             },
             compliance_fix=self.register_compliance_fixes,
-            **self.server_metadata,
+            **metadata,
         )
         return self.client
 
