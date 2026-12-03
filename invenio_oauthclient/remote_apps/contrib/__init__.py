@@ -3,6 +3,8 @@
 
 """Pre-configured :class:`RemoteApp` subclasses for well-known providers."""
 
+from .cern import CernRemoteApp, CernSandboxRemoteApp
+from .cern_openid import CernOpenIDRemoteApp
 from .eosc_aai import EoscAAIRemoteApp, EoscAAIStagingRemoteApp, EoscAAITestingRemoteApp
 from .github import GitHubRemoteApp
 from .globus import GlobusRemoteApp
@@ -11,6 +13,9 @@ from .openaire_aai import OpenAIRERemoteApp, OpenAIRESandboxRemoteApp
 from .orcid import ORCIDRemoteApp, ORCIDSandboxRemoteApp
 
 __all__ = [
+    "CernOpenIDRemoteApp",
+    "CernRemoteApp",
+    "CernSandboxRemoteApp",
     "EoscAAIRemoteApp",
     "EoscAAIStagingRemoteApp",
     "EoscAAITestingRemoteApp",

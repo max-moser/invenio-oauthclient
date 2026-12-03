@@ -1,5 +1,8 @@
 from .base import RemoteApp as BaseRemoteApp
 from .contrib import (
+    CernOpenIDRemoteApp,
+    CernRemoteApp,
+    CernSandboxRemoteApp,
     EoscAAIRemoteApp,
     EoscAAIStagingRemoteApp,
     EoscAAITestingRemoteApp,
@@ -15,6 +18,9 @@ from .oidc import OIDCRemoteApp
 
 __all__ = [
     "BaseRemoteApp",
+    "CernOpenIDRemoteApp",
+    "CernRemoteApp",
+    "CernSandboxRemoteApp",
     "EoscAAIRemoteApp",
     "EoscAAIStagingRemoteApp",
     "EoscAAITestingRemoteApp",
