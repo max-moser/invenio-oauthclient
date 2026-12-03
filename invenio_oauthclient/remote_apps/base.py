@@ -8,6 +8,7 @@ from datetime import datetime
 
 from authlib.integrations.flask_client import FlaskOAuth2App, OAuth
 from authlib.oauth2.client import OAuth2Client
+from flask import session
 from invenio_accounts.models import User
 from invenio_db import db
 
@@ -95,7 +96,14 @@ class RemoteApp(ABC):
         """Register compliance fixes for the ``authlib`` client."""
 
     def get_groups(self, user_info: UserInfo, access_token: str) -> list[GroupInfo]:
-        """Get the unmanaged groups/roles for the user."""
+        """Get the unmanaged groups/roles for the user.
+
+        Note that for any login, there can only be one "active" provider (namely
+        the one that was used to log in), whose unmanaged groups will be kept in the
+        session.
+        If a user has several providers linked in their account, only the active
+        provider will take effect regarding unmanaged roles.
+        """
         return []
 
     def get_more_user_info(self, access_token: str) -> dict:
@@ -156,4 +164,20 @@ class RemoteApp(ABC):
                 secret="",
             )
 
-    def handle_disconnect(self, remote_account: RemoteAccount | None) -> None: ...
+    def handle_disconnect(self, remote_account: RemoteAccount | None) -> None:
+        """Handle the unlinking of the given remote account.
+
+        By default, this simply removes the user's unmanaged roles from the session.
+        """
+        session_key = "unmanaged_roles_ids"
+        unmanaged_roles_ids = session.get(session_key) or set()
+        prefix = f"{self.name}:"
+
+        other_unmanaged_roles_ids = {
+            rid for rid in unmanaged_roles_ids if not rid.startswith(prefix)
+        }
+
+        if other_unmanaged_roles_ids:
+            session[session_key] = other_unmanaged_roles_ids
+        else:
+            session.pop(session_key, None)
