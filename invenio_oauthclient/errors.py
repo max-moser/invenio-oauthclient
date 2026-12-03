@@ -61,7 +61,7 @@ class OAuthClientError(OAuthResponseError):
         super().__init__(self.description or message, remote, response)
 
 
-class OAuthCERNRejectedAccountError(OAuthResponseError):
+class OAuthCERNRejectedAccountError(OAuthRejectedRequestError):
     """Define exception for not allowed cern accounts."""
 
 

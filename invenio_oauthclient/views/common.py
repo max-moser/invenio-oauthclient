@@ -21,7 +21,7 @@ from joserfc.errors import JoseError
 from wtforms import Form
 
 from ..data import LazyDict, UserInfo
-from ..errors import OAuthError
+from ..errors import OAuthError, OAuthRejectedRequestError
 from ..models import RemoteToken
 from ..remote_apps.base import RemoteApp
 from ..signals import (
@@ -82,7 +82,13 @@ def core_authorized_handler(remote_app: RemoteApp) -> str | None:
 
     access_token = token.get("access_token")
     extra_user_info = LazyDict(partial(remote_app.get_more_user_info, access_token))
-    user_info = remote_app.parse_user_info(token.get("userinfo", {}), extra_user_info)
+    try:
+        user_info = remote_app.parse_user_info(token.get("userinfo", {}), extra_user_info)
+    except OAuthRejectedRequestError as e:
+        current_app.logger.warning(e.message, exc_info=True)
+        flash(_("This account is not allowed to register."), category="danger")
+        # TODO: return a REST error redirect when the request targets the API blueprint.
+        return "/"
 
     # Send the "account info" signal as backwards-compatible as possible
     account_info_received.send(
