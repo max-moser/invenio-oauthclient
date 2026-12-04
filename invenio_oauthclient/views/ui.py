@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 TU Wien.
 # SPDX-License-Identifier: MIT
 
+"""User-facing (HTML) blueprints for the OAuth client."""
 
 from flask import (
     Blueprint,
@@ -51,6 +52,7 @@ def login(remote_app: RemoteApp):
 @ui_blueprint.route("/authorized/<remote_app:remote_app>")
 @link_only_requires_login
 def oauth_authorize(remote_app: RemoteApp):
+    """Handle the OAuth callback after the provider redirected the user back."""
     if (to_url := core_authorized_handler(remote_app)) is not None:
         return redirect(to_url)
 
@@ -59,6 +61,7 @@ def oauth_authorize(remote_app: RemoteApp):
 
 @ui_blueprint.route("/signup/<remote_app:remote_app>", methods=["GET", "POST"])
 def register(remote_app: RemoteApp):
+    """Show or process the sign-up form for a pending remote account."""
     form = create_registrationform(request.form, oauth_remote_app=remote_app)
 
     # TODO a KeyError here should redirect to the login, i suppose
@@ -86,6 +89,7 @@ def register(remote_app: RemoteApp):
 @ui_blueprint.route("/disconnect/<remote_app:remote_app>")
 @require_more_than_one_external_account
 def disconnect(remote_app: RemoteApp):
+    """Unlink the remote account of the current user from the given provider."""
     if not current_user.is_authenticated:
         return current_app.login_manager.unauthorized()
 

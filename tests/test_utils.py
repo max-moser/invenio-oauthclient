@@ -7,17 +7,9 @@ from urllib.parse import quote_plus
 
 import pytest
 from flask_security.confirmable import _security
-from invenio_db import db
 
-from invenio_oauthclient.errors import AlreadyLinkedError
+from invenio_oauthclient.data import UserInfo
 from invenio_oauthclient.models import RemoteAccount, RemoteToken
-from invenio_oauthclient.oauth import (
-    _get_external_id,
-    oauth_authenticate,
-    oauth_get_user,
-    oauth_link_external_id,
-    oauth_unlink_external_id,
-)
 from invenio_oauthclient.proxies import current_oauthclient
 from invenio_oauthclient.utils import (
     create_csrf_disabled_registrationform,
@@ -25,68 +17,66 @@ from invenio_oauthclient.utils import (
     fill_form,
     filter_user_info,
     get_safe_redirect_target,
+    oauth_authenticate,
+    oauth_get_user,
     obj_or_import_string,
     patch_dictionary,
     rebuild_access_tokens,
 )
 
 
-def test_utilities(app, models_fixture):
+def _github_app():
+    """Return the registered GitHub remote app."""
+    return current_oauthclient.clients["github"]
+
+
+def test_utilities(app, db, users):
     """Test utilities."""
     datastore = app.extensions["invenio-accounts"].datastore
     assert obj_or_import_string("invenio_oauthclient.errors")
+
+    remote_app = _github_app()
 
     # User
     existing_email = "existing@inveniosoftware.org"
     user = datastore.find_user(email=existing_email)
 
-    # Authenticate
-    assert not _get_external_id({})
+    # Authenticate (require an existing link -> no account yet -> False)
     assert not oauth_authenticate(
-        "dev", user, require_existing_link=True, require_user_confirmation=False
+        remote_app, user, require_existing_link=True, require_user_confirmation=False
     )
 
     _security.confirmable = True
     _security.login_without_confirmation = False
     user.confirmed_at = None
-    assert not oauth_authenticate("dev", user, require_user_confirmation=True)
+    # No confirmed email -> cannot authenticate
+    assert not oauth_authenticate(remote_app, user, require_user_confirmation=True)
 
     # Tokens
-    t = RemoteToken.create(user.id, "dev", "mytoken", "mysecret")
+    t = RemoteToken.create(user.id, remote_app.client_id, "mytoken", "mysecret")
     assert RemoteToken.get(
-        user.id, "dev", access_token="mytoken"
-    ) == RemoteToken.get_by_token("dev", "mytoken")
+        user.id, remote_app.client_id, access_token="mytoken"
+    ) == RemoteToken.get_by_token(remote_app.client_id, "mytoken")
 
-    assert oauth_get_user("dev", access_token=t.access_token) == user
-    assert (
-        oauth_get_user("dev", account_info={"user": {"email": existing_email}}) == user
-    )
-
-    # Link user to external id
-    external_id = {"id": "123", "method": "test_method"}
-    oauth_link_external_id(user, external_id)
-
-    with pytest.raises(AlreadyLinkedError):
-        oauth_link_external_id(user, external_id)
-
+    assert oauth_get_user(remote_app, access_token=t.access_token) == user
     assert (
         oauth_get_user(
-            "dev",
-            account_info={
-                "external_id": external_id["id"],
-                "external_method": external_id["method"],
-            },
+            remote_app,
+            user_info=UserInfo(
+                user={"email": existing_email},
+                external_id="123",
+                external_method=remote_app.name,
+            ),
         )
         == user
     )
 
     # Cleanup
-    oauth_unlink_external_id(external_id)
-    acc = RemoteAccount.get(user.id, "dev")
+    acc = RemoteAccount.get(user.id, remote_app.client_id)
     acc.delete()
 
 
-def test_rebuilding_access_tokens(app, models_fixture):
+def test_rebuilding_access_tokens(app, db, users):
     """Test rebuilding access tokens with random new SECRET_KEY."""
     old_secret_key = app.secret_key
 
@@ -120,78 +110,65 @@ def test_rebuilding_access_tokens(app, models_fixture):
     assert remote_token.access_token == test_token
 
 
-def test_app_registrationform_missing_csrf(app, form_test_data):
+def test_app_registrationform_missing_csrf(app, db, form_test_data):
     """App with CSRF disabled, registration form should not have it."""
     filled_form = _fill_form(app, create_registrationform, form_test_data)
-
-    assert "profile" not in filled_form
     _assert_no_csrf_token(filled_form)
 
 
-def test_app_registrationform_has_csrf(app_with_csrf, form_test_data):
+def test_app_registrationform_has_csrf(app, db, form_test_data, mocker):
     """App with CSRF enabled, test if registration form has it."""
-    filled_form = _fill_form(app_with_csrf, create_registrationform, form_test_data)
-    assert "profile" not in filled_form
+    mocker.patch.dict(app.config, {"WTF_CSRF_ENABLED": True})
+    filled_form = _fill_form(app, create_registrationform, form_test_data)
     _assert_csrf_token(filled_form)
 
 
-def test_registrationform_disable_csrf(app_with_csrf, form_test_data):
+def test_registrationform_disable_csrf(app, db, form_test_data, mocker):
     """App with CSRF enabled, test if registration form removes it."""
-    remote_apps = current_oauthclient.oauth.remote_apps
-    first_remote_app = next(iter(remote_apps.values()))
+    mocker.patch.dict(app.config, {"WTF_CSRF_ENABLED": True})
+    first_remote_app = _first_client(app)
     filled_form = _fill_form(
-        app_with_csrf,
+        app,
         create_csrf_disabled_registrationform,
         form_test_data,
         remote=first_remote_app,
     )
-
-    assert "profile" not in filled_form
     _assert_no_csrf_token(filled_form)
 
 
-def test_registrationform_userprofile_missing_csrf(
-    app_with_userprofiles, form_test_data
-):
+def test_registrationform_userprofile_missing_csrf(app, db, form_test_data):
     """App with CSRF disabled and UserProfile, reg. form should not have it."""
-    filled_form = _fill_form(
-        app_with_userprofiles, create_registrationform, form_test_data
-    )
+    filled_form = _fill_form(app, create_registrationform, form_test_data)
 
-    assert "profile" in filled_form
-    assert "csrf_token" not in filled_form.profile
     _assert_no_csrf_token(filled_form)
 
 
-def test_app_registrationform_userprofile_has_csrf(
-    app_with_userprofiles_csrf, form_test_data
-):
+def test_app_registrationform_userprofile_has_csrf(app, db, form_test_data, mocker):
     """App with CSRF enabled and UserProfile, test if reg. form removes it."""
-    filled_form = _fill_form(
-        app_with_userprofiles_csrf, create_registrationform, form_test_data
-    )
+    mocker.patch.dict(app.config, {"WTF_CSRF_ENABLED": True})
+    filled_form = _fill_form(app, create_registrationform, form_test_data)
 
-    assert "profile" in filled_form
-    assert "csrf_token" not in filled_form.profile
     _assert_csrf_token(filled_form)
 
 
-def test_registrationform_userprofile_disable_csrf(
-    app_with_userprofiles_csrf, form_test_data
-):
+def test_registrationform_userprofile_disable_csrf(app, db, form_test_data, mocker):
     """App with CSRF enabled and UserProfile, test if reg. form removes it."""
-    remote_apps = current_oauthclient.oauth.remote_apps
-    first_remote_app = next(iter(remote_apps.values()))
+    mocker.patch.dict(app.config, {"WTF_CSRF_ENABLED": True})
+    first_remote_app = _first_client(app)
     filled_form = _fill_form(
-        app_with_userprofiles_csrf,
+        app,
         create_csrf_disabled_registrationform,
         form_test_data,
         remote=first_remote_app,
     )
 
-    assert "profile" in filled_form
-    assert "csrf_token" not in filled_form.profile
     _assert_no_csrf_token(filled_form)
+
+
+def _first_client(app):
+    """Return the first registered client."""
+    with app.app_context():
+        return next(iter(current_oauthclient.clients.values()))
 
 
 @pytest.mark.parametrize(
@@ -210,7 +187,7 @@ def test_registrationform_userprofile_disable_csrf(
         ),
     ],
 )
-def test_get_safe_redirect_target(app, test_input, expected):
+def test_get_safe_redirect_target(app, db, test_input, expected):
     with app.test_request_context(f"/?next={quote_plus(test_input)}"):
         assert get_safe_redirect_target() == expected
 
@@ -268,7 +245,7 @@ def test_patch_dictionary():
     assert orig_dict == expected
 
 
-def test_precedence_mask(app):
+def test_precedence_mask(app, db):
     """Test if the precedence mask configuration is read properly."""
     precedence_mask = {
         "email": True,

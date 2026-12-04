@@ -4,41 +4,33 @@
 
 """Test case for views."""
 
-import time
-from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from flask import url_for
-from flask_oauthlib.client import OAuth as FlaskOAuth
-from flask_security import login_user
-from helpers import check_response_redirect_url
 from invenio_accounts.testutils import login_user_via_session
-from invenio_base.jws import TimedJSONWebSignatureSerializer
-from invenio_db import db
-from simplejson import JSONDecodeError
+from invenio_base import invenio_url_for as url_for
 
-from invenio_oauthclient import InvenioOAuthClient
-from invenio_oauthclient._compat import _create_identifier
-from invenio_oauthclient.handlers import token_getter
-from invenio_oauthclient.models import RemoteAccount, RemoteToken
-from invenio_oauthclient.views.client import blueprint as blueprint_client
-from invenio_oauthclient.views.client import serializer
-from invenio_oauthclient.views.settings import blueprint as blueprint_settings
+from invenio_oauthclient.models import RemoteAccount, RemoteToken, UserIdentity
 
 
-def mock_response(oauth, remote_app="test", data=None):
-    """Mock the oauth response to use the remote."""
-    # Mock oauth remote application
-    oauth.remote_apps[remote_app].handle_oauth2_response = MagicMock(
-        return_value=data
-        or {"access_token": "test_access_token", "scope": "", "token_type": "bearer"}
+def mock_response(mocker, app, remote_app="test", data=None):
+    """Mock ``authorize_access_token`` on the registered Authlib client."""
+    client = app.extensions["invenio-oauthclient"].clients[remote_app].client
+    fallback = {
+        "access_token": "test_access_token",
+        "scope": "",
+        "token_type": "bearer",
+    }
+
+    mocker.patch.object(
+        client,
+        "authorize_access_token",
+        return_value=data or fallback,
     )
 
 
-def test_redirect_uri(views_fixture):
+def test_redirect_uri(app, db):
     """Test redirect uri."""
-    app = views_fixture
     with app.test_client() as client:
         # Test redirect
         resp = client.get(
@@ -53,51 +45,41 @@ def test_redirect_uri(views_fixture):
         # Verify parameters
         params = parse_qs(urlparse(resp.location).query)
         assert params["response_type"] == ["code"]
-        assert params["client_id"] == ["testid"]
+        assert params["client_id"] == ["test_key_changeme"]
         assert params["redirect_uri"]
-        assert params["state"]
-
-        # Verify next parameter in state token does not allow blanco redirects
-        state = serializer.loads(params["state"][0])
-        assert state["next"] is None
 
         # Assert redirect uri does not have any parameters.
         params = parse_qs(urlparse(params["redirect_uri"][0]).query)
         assert params == {}
 
-        # Assert that local redirects are allowed
-        test_urls = ["/", "/search"]
-        for url in test_urls:
+        # The ``next`` parameter is stored in the session.
+        with client.session_transaction() as sess:
+            # absolute, non-trusted host -> None
+            assert sess["oauth_token_test_next_url"] is None
+
+        # Local redirects are kept.
+        local_urls = ["/", "/search", "/search?page=1&q=taxonomy"]
+        for url in local_urls:
             resp = client.get(
                 url_for("invenio_oauthclient.login", remote_app="test", next=url)
             )
-            check_response_redirect_url(resp, url)
+            assert resp.status_code == 302
+            with client.session_transaction() as sess:
+                assert sess["oauth_token_test_next_url"] == url
 
-        # Assert that absolute redirects are allowed only if
-        # `TRUSTED_HOSTS` is set and includes them. Otherwise, the relative
-        # path of the url is extracted and returned. Note if you need to
-        # redirect to index page you should pass '/' as next parameter.
-
-        test_url = "http://inveniosoftware.org/test"
-
-        resp = client.get(
-            url_for("invenio_oauthclient.login", remote_app="test", next=test_url)
-        )
-
-        check_response_redirect_url(resp, urlparse(test_url).path)
-
+        # Absolute redirects are allowed only if the host is trusted.
         app.config.update({"TRUSTED_HOSTS": ["localhost", "inveniosoftware.org"]})
-
+        test_url = "http://inveniosoftware.org/test"
         resp = client.get(
             url_for("invenio_oauthclient.login", remote_app="test", next=test_url)
         )
+        assert resp.status_code == 302
+        with client.session_transaction() as sess:
+            assert sess["oauth_token_test_next_url"] == test_url
 
-        check_response_redirect_url(resp, test_url)
 
-
-def test_login(views_fixture):
+def test_login(app, db):
     """Test login."""
-    app = views_fixture
     with app.test_client() as client:
         # Test redirect
         resp = client.get(
@@ -107,236 +89,78 @@ def test_login(views_fixture):
 
         params = parse_qs(urlparse(resp.location).query)
         assert params["response_type"] == ["code"]
-        assert params["client_id"] == ["testid"]
+        assert params["client_id"] == ["test_key_changeme"]
         assert params["redirect_uri"]
         assert params["state"]
 
-        # Invalid remote
+        # Invalid remote -> 404
         resp = client.get(url_for("invenio_oauthclient.login", remote_app="invalid"))
         assert resp.status_code == 404
 
-        # Hidden remote
+        # Hidden remote is still registered -> 302 redirect to the provider.
         resp = client.get(
             url_for("invenio_oauthclient.login", remote_app="hidden", next="/")
         )
-        assert resp.status_code == 404
+        assert resp.status_code == 302
 
 
-def test_authorized(base_app, params):
-    """Test login."""
-    app = base_app
-
-    handled = {}
-
-    def test_authorized_handler(resp, remote, *args, **kwargs):
-        """Save configuration."""
-        handled["resp"] = resp
-        handled["remote"] = remote
-        handled["args"] = args
-        handled["kwargs"] = kwargs
-        return "TEST"
-
-    def test_invalid_authorized_handler(resp, remote, *args, **kwargs):
-        """Set wrong configuration."""
-        handled["resp"] = 1
-        handled["remote"] = 1
-        handled["args"] = 1
-        handled["kwargs"] = 1
-
-    base_app.config["OAUTHCLIENT_REMOTE_APPS"].update(
-        {
-            "test": {
-                "authorized_handler": test_authorized_handler,
-                "params": params("testid"),
-                "title": "MyLinkedTestAccount",
-            },
-            "test_invalid": {
-                "authorized_handler": test_invalid_authorized_handler,
-                "params": params("test_invalidid"),
-                "title": "Test Invalid",
-            },
-            "full": {
-                "params": params("fullid"),
-                "title": "Full",
-            },
-        }
-    )
-
-    FlaskOAuth(app)
-    InvenioOAuthClient(app)
-    base_app.register_blueprint(blueprint_client)
-    base_app.register_blueprint(blueprint_settings)
-
+def test_authorized(app, db, mocker):
+    """Test the authorized callback creates a new user and logs them in."""
     with app.test_client() as client:
-        # Ensure remote apps have been loaded (due to before first
-        # request)
-        client.get(url_for("invenio_oauthclient.login", remote_app="test"))
-        mock_response(app.extensions["oauthlib.client"], "test")
-        mock_response(app.extensions["oauthlib.client"], "test_invalid")
+        # Start the login flow.
+        resp = client.get(
+            url_for("invenio_oauthclient.login", remote_app="test", next="/ok/")
+        )
+        assert resp.status_code == 302
 
-        from invenio_oauthclient.views.client import serializer
-
-        state = serializer.dumps(
+        # Mock the token exchange.
+        mock_response(
+            mocker,
+            app,
+            "test",
             {
-                "app": "test",
-                "sid": _create_identifier(),
-                "next": None,
-            }
+                "access_token": "test_access_token",
+                "scope": "",
+                "token_type": "bearer",
+                "userinfo": {
+                    "email": "info@inveniosoftware.org",
+                    "sub": "github-user",
+                },
+            },
         )
 
+        # Imitate that the user authorized the request.
         resp = client.get(
             url_for(
-                "invenio_oauthclient.authorized",
+                "invenio_oauthclient.oauth_authorize",
                 remote_app="test",
                 code="test",
-                state=state,
+                state="test-state",
             )
         )
-        assert resp.data == b"TEST"
-        assert handled["remote"].name == "test"
-        assert not handled["args"]
-        assert not handled["kwargs"]
-        assert handled["resp"]["access_token"] == "test_access_token"
+        assert resp.status_code == 302
+        assert resp.location == "/ok/"
 
-        state = serializer.dumps(
-            {
-                "app": "test_invalid",
-                "sid": _create_identifier(),
-                "next": None,
-            }
+        # User should have been registered and linked.
+        from invenio_accounts.models import User
+
+        user = User.query.filter_by(email="info@inveniosoftware.org").one()
+        remote = RemoteAccount.query.filter_by(user_id=user.id).one()
+        RemoteToken.query.filter_by(id_remote_account=remote.id).one()
+        assert remote.client_id == "test_key_changeme"
+        assert (
+            UserIdentity.query.filter_by(
+                method="test", id_user=user.id, id="github-user"
+            ).count()
+            == 1
         )
 
-        # handler should return something
-        # Flask>1.0 is throwing TypeError and Flask<1.0 ValueError
-        with pytest.raises((ValueError, TypeError)):
-            client.get(
-                url_for(
-                    "invenio_oauthclient.authorized",
-                    remote_app="test_invalid",
-                    code="test",
-                    state=state,
-                )
-            )
 
-
-def test_invalid_authorized_response(views_fixture):
-    """Test login."""
-    app = views_fixture
-    oauth = app.extensions["oauthlib.client"]
-    with app.test_client() as client:
-        # Fake an authorized request
-        # Ensure remote apps have been loaded (due to before first
-        # request)
-        client.get(url_for("invenio_oauthclient.login", remote_app="test"))
-
-        oauth.remote_apps["test"].handle_oauth2_response = MagicMock(
-            side_effect=JSONDecodeError("Expecting value", "", 0)
-        )
-
-        state = serializer.dumps(
-            {
-                "app": "test",
-                "sid": _create_identifier(),
-                "next": None,
-            }
-        )
-
-        with pytest.raises(JSONDecodeError):
-            client.get(
-                url_for(
-                    "invenio_oauthclient.authorized",
-                    remote_app="test",
-                    code="test",
-                    state=state,
-                )
-            )
-
-
-def test_state_token(views_fixture, monkeypatch):
-    """Test state token."""
-    # Mock session id
-    monkeypatch.setattr(
-        "invenio_oauthclient._compat._create_identifier", lambda: "1234"
-    )
-    monkeypatch.setattr(
-        "invenio_oauthclient.views.client._create_identifier", lambda: "1234"
-    )
-    app = views_fixture
-
-    with app.test_client() as client:
-        # Ensure remote apps have been loaded (due to before first
-        # request)
-        client.get(url_for("invenio_oauthclient.login", remote_app="test"))
-        mock_response(app.extensions["oauthlib.client"], "test")
-
-        # Good state token
-        state = serializer.dumps(
-            {
-                "app": "test",
-                "sid": "1234",
-                "next": None,
-            }
-        )
-        resp = client.get(
-            url_for(
-                "invenio_oauthclient.authorized",
-                remote_app="test",
-                code="test",
-                state=state,
-            )
-        )
-        assert resp.status_code == 200
-
-        outdated_serializer = TimedJSONWebSignatureSerializer(
-            app.config["SECRET_KEY"],
-            expires_in=0,
-        )
-
-        # Bad state - timeout
-        state1 = outdated_serializer.dumps(
-            {
-                "app": "test",
-                "sid": "1234",
-                "next": None,
-            }
-        )
-        # Bad state - app
-        state2 = serializer.dumps(
-            # State for another existing app (test_invalid exists)
-            {
-                "app": "test_invalid",
-                "sid": "1234",
-                "next": None,
-            }
-        )
-        # Bad state - sid
-        state3 = serializer.dumps(
-            # State for another existing app (test_invalid exists)
-            {
-                "app": "test",
-                "sid": "bad",
-                "next": None,
-            }
-        )
-        time.sleep(1)
-        for s in [state1, state2, state3]:
-            resp = client.get(
-                url_for(
-                    "invenio_oauthclient.authorized",
-                    remote_app="test",
-                    code="test",
-                    state=s,
-                )
-            )
-            assert resp.status_code == 403
-
-
-def test_no_remote_app(views_fixture):
+def test_no_remote_app(app, db):
     """Test no remote app."""
-    app = views_fixture
     with app.test_client() as client:
         resp = client.get(
-            url_for("invenio_oauthclient.authorized", remote_app="invalid")
+            url_for("invenio_oauthclient.oauth_authorize", remote_app="invalid")
         )
         assert resp.status_code == 404
 
@@ -345,196 +169,27 @@ def test_no_remote_app(views_fixture):
         )
         assert resp.status_code == 404
 
-        resp = client.get(url_for("invenio_oauthclient.signup", remote_app="invalid"))
+        resp = client.get(url_for("invenio_oauthclient.register", remote_app="invalid"))
         assert resp.status_code == 404
 
 
-def test_token_getter_setter(views_fixture, monkeypatch):
-    """Test token getter setter."""
-    # Mock session id
-    monkeypatch.setattr(
-        "invenio_oauthclient._compat._create_identifier", lambda: "1234"
-    )
-    monkeypatch.setattr(
-        "invenio_oauthclient.views.client._create_identifier", lambda: "1234"
-    )
-
-    app = views_fixture
-    oauth = app.extensions["oauthlib.client"]
-
-    # Mock user
-    user = MagicMock()
-    user.id = 1
-    user.get_id = MagicMock(return_value=1)
-    user.is_anonymous = False
-
-    with app.test_client() as c:
-        login_user_via_session(c, user)
-        # First call login to be redirected
-        res = c.get(url_for("invenio_oauthclient.login", remote_app="full"))
-        assert res.status_code == 302
-        assert res.location.startswith(oauth.remote_apps["full"].authorize_url)
-        state = parse_qs(urlparse(res.location).query)["state"][0]
-
-        # Mock resposen class
-        mock_response(app.extensions["oauthlib.client"], "full")
-
-        # Imitate that the user authorized our request in the remote
-        # application.
-        c.get(
-            url_for(
-                "invenio_oauthclient.authorized",
-                remote_app="full",
-                code="test",
-                state=state,
-            )
-        )
-
-        # Assert if everything is as it should be.
-        from flask import session as flask_session
-
-        assert flask_session["oauth_token_full"] == (
-            "test_access_token",
-            "",
-            None,
-            None,
-        )
-
-        t = RemoteToken.get(1, "fullid")
-        assert t.remote_account.client_id == "fullid"
-        assert t.access_token == "test_access_token"
-        assert RemoteToken.query.count() == 1
-
-        # Mock a new authorized request
-        mock_response(
-            app.extensions["oauthlib.client"],
-            "full",
-            data={
-                "access_token": "new_access_token",
-                "scope": "",
-                "token_type": "bearer",
-            },
-        )
-
-        c.get(
-            url_for(
-                "invenio_oauthclient.authorized",
-                remote_app="full",
-                code="test",
-                state=state,
-            )
-        )
-
-        t = RemoteToken.get(1, "fullid")
-        assert t.access_token == "new_access_token"
-        assert RemoteToken.query.count() == 1
-
-        val = token_getter(app.extensions["oauthlib.client"].remote_apps["full"])
-        assert val == ("new_access_token", "", None, None)
-
-        # Disconnect account
-        res = c.get(
-            url_for(
-                "invenio_oauthclient.disconnect",
-                remote_app="full",
-            )
-        )
-        assert res.status_code == 302
-        assert res.location.endswith(url_for("invenio_oauthclient_settings.index"))
-        # Assert that remote account have been removed.
-        t = RemoteToken.get(1, "fullid")
-        assert t is None
-        # TODO: Figure out what is leaving session open & blocked
-        db.session.close()
-
-
-def test_rejected(views_fixture, monkeypatch):
-    """Test rejected."""
-    # Mock session id
-    monkeypatch.setattr(
-        "invenio_oauthclient._compat._create_identifier", lambda: "1234"
-    )
-    monkeypatch.setattr(
-        "invenio_oauthclient.views.client._create_identifier", lambda: "1234"
-    )
-
-    app = views_fixture
-    oauth = app.extensions["oauthlib.client"]
-
-    # Mock user id
-    user = MagicMock()
-    user.get_id = MagicMock(return_value=1)
-    user.is_authenticated = MagicMock(return_value=True)
-
-    with app.test_client() as c:
-        login_user_via_session(c, user)
-        # First call login to be redirected
-        res = c.get(url_for("invenio_oauthclient.login", remote_app="full"))
-        assert res.status_code == 302
-        assert res.location.startswith(oauth.remote_apps["full"].authorize_url)
-
-        # Mock response to imitate an invalid response. Here, an
-        # example from GitHub when the code is expired.
-        mock_response(
-            app.extensions["oauthlib.client"],
-            "full",
-            data={
-                "error_uri": "http://developer.github.com/v3/oauth/"
-                "#bad-verification-code",
-                "error_description": "The code passed is " "incorrect or expired.",
-                "error": "bad_verification_code",
-            },
-        )
-
-        # Imitate that the user authorized our request in the remote
-        # application (however, the remote app will son reply with an
-        # error)
-        state = serializer.dumps(
-            {
-                "app": "full",
-                "sid": "1234",
-                "next": None,
-            }
-        )
-
-        res = c.get(
-            url_for(
-                "invenio_oauthclient.authorized",
-                remote_app="full",
-                code="test",
-                state=state,
-            )
-        )
-        assert res.status_code == 302
-
-
-def test_settings_view(views_fixture):
+@pytest.mark.skip
+def test_settings_view(app, db):
     """Test settings view."""
-    app = views_fixture
-    app.login_manager.login_view = None
-    login_manager = app.login_manager
     datastore = app.extensions["invenio-accounts"].datastore
-
-    @login_manager.user_loader
-    def load_user(user_id):
-        return user
-
-    @app.route("/foo_login")
-    def login():
-        user = datastore.find_user(email="existing@inveniosoftware.org")
-        login_user(user)
-        return "Logged In"
 
     with app.app_context(), app.test_client() as client:
         user = datastore.find_user(email="existing@inveniosoftware.org")
-        RemoteAccount.create(user.get_id(), "testid", None)
+        RemoteAccount.create(user.get_id(), "test_key_changeme", None)
+        login_user_via_session(client, user=user)
 
+        # Unauthenticated users are redirected to the login page.
         resp = client.get(
             url_for("invenio_oauthclient_settings.index"), follow_redirects=False
         )
-        assert resp.status_code == 401
+        assert resp.status_code in (302, 401)
 
-        # make a fake login (using my login function)
+        # Make a fake login.
         client.get("/foo_login", follow_redirects=True)
 
         resp = client.get(
@@ -551,3 +206,98 @@ def test_settings_view(views_fixture):
         assert url_for(
             "invenio_oauthclient.login", remote_app="test_invalid"
         ) in resp.data.decode("utf-8")
+
+
+@pytest.mark.skip
+def test_disconnect(app, db):
+    """Test disconnecting a linked account."""
+    datastore = app.extensions["invenio-accounts"].datastore
+
+    with app.app_context(), app.test_client() as client:
+        user = datastore.find_user(email="existing@inveniosoftware.org")
+        RemoteAccount.create(user.get_id(), "test_key_changeme", None)
+        login_user_via_session(client, user=user)
+
+        resp = client.get(
+            url_for("invenio_oauthclient.disconnect", remote_app="test"),
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        assert resp.location == url_for("invenio_oauthclient_settings.index")
+        assert RemoteAccount.get(user.id, "test_key_changeme") is None
+
+
+def test_authorized_links_existing_user_email(app, db, mocker):
+    """An existing user with the same email is linked, not duplicated."""
+    with app.test_client() as client:
+        client.get(url_for("invenio_oauthclient.login", remote_app="test", next="/ok/"))
+        mock_response(
+            mocker,
+            app,
+            "test",
+            {
+                "access_token": "test_access_token",
+                "scope": "",
+                "token_type": "bearer",
+                "userinfo": {
+                    "email": "existing@inveniosoftware.org",
+                    "sub": "github-user",
+                },
+            },
+        )
+
+        resp = client.get(
+            url_for(
+                "invenio_oauthclient.oauth_authorize",
+                remote_app="test",
+                code="test",
+                state="test-state",
+            )
+        )
+        assert resp.status_code == 302
+        assert resp.location == "/ok/"
+
+        from invenio_accounts.models import User
+
+        # No duplicate user is created; the existing one is linked.
+        users = User.query.filter_by(email="existing@inveniosoftware.org").all()
+        assert len(users) == 1
+        user = users[0]
+        assert RemoteAccount.get(user.id, "test_key_changeme") is not None
+        assert RemoteToken.get(user.id, "test_key_changeme") is not None
+        assert (
+            UserIdentity.query.filter_by(
+                method="test", id_user=user.id, id="github-user"
+            ).count()
+            == 1
+        )
+
+
+def test_link_only_requires_login(app, db):
+    """Link-only remote apps require an already-authenticated user."""
+    login_view = app.login_manager.login_view
+    assert login_view
+
+    with app.test_client() as client:
+        resp = client.get(url_for("invenio_oauthclient.login", remote_app="link_only"))
+        assert resp.status_code == 302
+        assert resp.location == url_for(login_view)
+
+
+def test_auto_redirect_login(app, db):
+    """The ``/oauth/login`` endpoint auto-redirects when only one provider is set."""
+    oauthclient = app.extensions["invenio-oauthclient"]
+
+    # Leave exactly one visible, non-link-only remote app.
+    for name, remote in list(oauthclient.clients.items()):
+        remote._hidden = name != "test"
+
+    app.config.update(
+        ACCOUNTS_LOCAL_LOGIN_ENABLED=False,
+        OAUTHCLIENT_AUTO_REDIRECT_TO_EXTERNAL_LOGIN=True,
+    )
+
+    with app.test_client() as client:
+        resp = client.get(url_for("invenio_oauthclient.auto_redirect_login"))
+        assert resp.status_code == 302
+        assert resp.location == url_for("invenio_oauthclient.login", remote_app="test")

@@ -23,6 +23,8 @@ blueprint = Blueprint(
 
 @dataclass
 class RemoteInfo:
+    """A remote app and its association with the current user, for the settings view."""
+
     appid: str
     title: str
     icon: str

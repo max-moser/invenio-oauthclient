@@ -5,29 +5,28 @@
 """Configuration variables for defining remote applications.
 
 ================================ ==============================================
-`OAUTHCLIENT_REMOTE_APPS`        Dictionary of remote applications. See example
-                                 below. **Default:** ``{}``.
-`OAUTHCLIENT_SESSION_KEY_PREFIX` Prefix for the session key used to store the
-                                 an access token. **Default:** ``oauth_token``.
-`OAUTHCLIENT_STATE_EXPIRES`      Number of seconds after which the state token
-                                 expires. Defaults to 300 seconds.
-`OAUTHCLIENT_REMOTE_APP`         Replaces the default remote application class.
+`OAUTHCLIENT_REMOTE_APPS`        List of remote applications, given as ``RemoteApp`` subclass instances (or import strings resolving to one). See example below. **Default:** ``[]``.
+`OAUTHCLIENT_SESSION_KEY_PREFIX` Prefix for the session key used to store the an access token. **Default:** ``oauth_token``.
+`OAUTHCLIENT_SIGNUP_FORM`        Function called to render the sign up form after authorization succeeded.
+`OAUTHCLIENT_SIGNUP_TEMPLATE`    Template for the signup page.
 ================================ ==============================================
 
-Each remote application must be defined in the ``OAUTHCLIENT_REMOTE_APPS``
-dictionary, where the keys are the application names and the values the
-configuration parameters for the application.
+Each remote application must be defined in the ``OAUTHCLIENT_REMOTE_APPS`` list.
+Each entry is a ``RemoteApp`` subclass instance (see ``invenio_oauthclient.remote_apps.contrib`` for pre-configured providers), or an import string resolving to one.
+The entries are registered with Authlib via ``RemoteApp.register``.
 
 .. code-block:: python
 
-    OAUTHCLIENT_REMOTE_APPS = dict(
-        myapp=dict(
-            # configuration values for myapp ...
-        ),
-    )
+    from invenio_oauthclient.remote_apps import GitHubRemoteApp
 
-The application name is used in the login, authorized, sign-up and disconnect
-endpoints:
+    OAUTHCLIENT_REMOTE_APPS = [
+        GitHubRemoteApp(
+            client_id="changeme",
+            client_secret="changeme",
+        ),
+    ]
+
+The application ``name`` (a ``RemoteApp`` constructor argument) is used in the login, authorized, sign-up and disconnect endpoints:
 
 - Login endpoint: ``/oauth/login/<REMOTE APP>/``.
 - Authorized endpoint: ``/oauth/authorized/<REMOTE APP>/``.
@@ -37,68 +36,56 @@ endpoints:
 
 Remote application
 ^^^^^^^^^^^^^^^^^^
-Configuration of a single remote application is a dictionary with the following
-keys:
+A remote application is configured by instantiating a ``RemoteApp`` subclass.
+The most relevant constructor arguments are:
 
-- ``title`` - Title of remote application. Displayed to end-users under Account
-  > Linked accounts.
-- ``description`` - Short description of remote application. Displayed to
-  end-users under Account > Linked accounts.
-- ``icon`` - CSS class for icon of service (e.g. ``fa fa-github`` for using the
-  Font-Awesome GitHub icon). Displayed to end-users.
-- ``params`` - Flask-OAuthlib remote application parameters..
-- ``authorized_handler`` - Import path to authorized callback handler.
-- ``disconnect_handler`` - Import path to disconnect callback handler.
-- ``signup_handler`` - A dictionary of import path to sign up callback handler.
-- ``precedence_mask`` - A mask determining which user info values should
-  override user input during sign-up.
+- ``name`` - Unique name of the remote application, used in the endpoints and to namespace external identifiers/groups. Displayed to end-users under Account > Linked accounts.
+- ``title`` - Title of remote application. Displayed to end-users under Account > Linked accounts.
+- ``description`` - Short description of remote application. Displayed to end-users under Account > Linked accounts.
+- ``icon`` - CSS class for icon of service (e.g. ``fa fa-github`` for using the Font-Awesome GitHub icon). Displayed to end-users.
+- ``client_id`` / ``client_secret`` - The OAuth client credentials.
+- ``server_metadata`` - A ``ServerMetadata`` describing the OAuth/OIDC endpoints, or a URL pointing at a discovery document for OIDC providers.
+- ``scope`` - The requested OAuth scope.
+- ``link_only`` - When ``True``, the remote app can only be linked to an already-authenticated user (no sign-up/login for anonymous users).
+- ``hidden`` - Hide the remote app from the login list.
+- ``precedence_mask`` - A mask determining which user info values should override user input during sign-up.
+- ``signup_options`` - Sign-up behaviour (``auto_confirm``, ``send_register_msg``).
+- ``client_kwargs`` - Additional keyword arguments passed to Authlib's client (e.g. ``{"code_challenge_method": "S256"}`` for PKCE).
+- ``logout_url`` - URL for the client logout redirect.
 
 .. code-block:: python
 
-    OAUTHCLIENT_REMOTE_APPS = dict(
-        myapp=dict(
-            title='...',
-            description='...',
-            icon='...',
-            authorized_handler="...",
-            disconnect_handler="...",
-            signup_handler=dict(
-                info="...",
-                setup="...",
-                view="...",
-                groups="...",
-                groups_serializer="...",
-            ),
-            precedence_mask=dict(
-                email=True
-            ),
-            signup_options=dict(
-                auto_confirm=True,
-                send_register_msg=False,
-            ),
-            params=dict(...),
-            )
-        )
-    )
+    from invenio_oauthclient.remote_apps import OIDCRemoteApp
+
+    OAUTHCLIENT_REMOTE_APPS = [
+        OIDCRemoteApp(
+            name="my_idp",
+            server_metadata="https://idp.example.org/.well-known/openid-configuration",
+            client_id="changeme",
+            client_secret="changeme",
+            scope="openid email profile",
+            title="My IdP",
+            description="Sign in with My IdP.",
+            icon="fa fa-sign-in",
+            precedence_mask={
+                "email": True,
+            },
+            signup_options={
+                "auto_confirm": True,
+                "send_register_msg": False,
+            },
+        ),
+    ]
 
 Note on the ``precedence_mask``:
 
-This mask is used during sign-up of new users via external OAuth
-providers, to determine for which of the new user's properties the
-`user_info` given by the OAuth provider must take precedence over
-any user input.
+This mask is used during sign-up of new users via external OAuth providers, to determine for which of the new user's properties the ``user_info`` given by the OAuth provider must take precedence over any user input.
 
-Properties marked with `False` in the precedence mask will be used
-as specified by the user.
-Any properties marked with `True` (or not appearing) in the precedence
-mask will be taken from the OAuth service's `user_info` dictionary,
-overriding any potential user input from registration forms.
-If a property is missing from the `user_info` dictionary, the
-configured value in the precedence mask is irrelevant.
+Properties marked with ``False`` in the precedence mask will be used as specified by the user.
+Any properties marked with ``True`` (or not appearing) in the precedence mask will be taken from the OAuth service's ``user_info`` dictionary, overriding any potential user input from registration forms.
+If a property is missing from the ``user_info`` dictionary, the configured value in the precedence mask is irrelevant.
 
-For instance, if the following user info were given by the OAuth
-remote app during signup, and the precedence mask configured as
-follows:
+For instance, if the following user info were given by the OAuth remote app during signup, and the precedence mask configured as follows:
 
 .. code-block:: python
 
@@ -121,243 +108,85 @@ follows:
         }
     }
 
-Then, the values for `email` and `profile.username` from the
-`user_info` would be overriding any user input from the registration
-form.
+Then, the values for ``email`` and ``profile.username`` from the ``user_info`` would be overriding any user input from the registration form.
 All other values would be used as provided by the user in the form.
 
-WARNING: Allowing users to specify their email address arbitrarily
-(`precedence_mask["email"] = False`) during sign-up may have severe
-security implications, as the linking of external accounts with
-accounts in Invenio is done by matching email addresses!
+WARNING: Allowing users to specify their email address arbitrarily (``precedence_mask["email"] = False``) during sign-up may have severe security implications, as the linking of external accounts with accounts in Invenio is done by matching email addresses!
 
 Note on the ``signup_options``:
 
-This parameter accepts a dictionary with `auto_confirm` and `send_register_msg`
-boolean values.
+This parameter accepts a dictionary with ``auto_confirm`` and ``send_register_msg`` boolean values.
 
-When `auto_confirm` is set to `True` (default), the user, after the first login, will
-be automatically confirmed and will not receive an e-mail with a link to confirm
-the account. This is the common behaviour normally expected when authentication
-happens via an external provider. The only exception is the ORCID contribution,
-given that the e-mail is input by the user (and therefor should be confirmed).
+When ``auto_confirm`` is set to ``True`` (default), the user, after the first login, will be automatically confirmed and will not receive an e-mail with a link to confirm the account.
+This is the common behaviour normally expected when authentication happens via an external provider.
+The only exception is the ORCID contribution, given that the e-mail is input by the user (and therefore should be confirmed).
 
-The `send_register_msg` allows to set if the welcome e-mail, after the first login,
-should be sent. Normally, it should be disabled when using OAuth. `False` by
-default.
+The ``send_register_msg`` allows to set if the welcome e-mail, after the first login, should be sent.
+Normally, it should be disabled when using OAuth.
+``True`` by default.
 
 
 Remote REST application
 ^^^^^^^^^^^^^^^^^^^^^^^
-Configuration of a single remote REST application is a dictionary with the
-same keys as Remote application in addition to:
+REST applications are configured in the same way as regular remote applications (see above).
+Their redirect behaviour on success/error/disconnect is controlled by the following configuration variables:
 
-- ``response_handler`` - Import path to response callback handler.
-- ``authorized_redirect_url`` - URL path to redirect your SPA when login was
-  successfull.
-- ``disconnect_redirect_url`` - URL path to redirect your SPA after logging
-  out.
-- ``signup_redirect_url`` - URL path to redirect your SPA to sign up a user.
-- ``error_redirect_url`` - URL path to redirect your SPA when an error occurred
+- ``OAUTHCLIENT_REST_DEFAULT_AUTHORIZED_REDIRECT_URL`` - URL path to redirect your SPA when login was successful. **Default:** ``/``.
+- ``OAUTHCLIENT_REST_DEFAULT_SIGNUP_REDIRECT_URL`` - URL path to redirect your SPA to sign up a user. **Default:** ``/``.
+- ``OAUTHCLIENT_REST_DEFAULT_DISCONNECT_REDIRECT_URL`` - URL path to redirect your SPA after logging out. **Default:** ``/``.
+- ``OAUTHCLIENT_REST_DEFAULT_ERROR_REDIRECT_URL`` - URL path to redirect your SPA when an error occurred. **Default:** ``/``.
 
 
-.. code-block:: python
-
-    OAUTHCLIENT_REMOTE_APPS = dict(
-        myapp=dict(
-            title='...',
-            description='...',
-            icon='...',
-            authorized_handler="...",
-            disconnect_handler="...",
-            signup_handler=dict(
-                info="...",
-                info_serializer="...",
-                setup="...",
-                view="...",
-                groups="...",
-                groups_serializer="...",
-            ),
-            response_handler=("..."),
-            authorized_redirect_url="...",
-            disconnect_redirect_url="...",
-            signup_redirect_url="...",
-            error_redirect_url="...",
-            precedence_mask=dict(...),
-            params=dict(...),
-            )
-        )
-    )
-
-
-Flask-OAuthlib parameters
-^^^^^^^^^^^^^^^^^^^^^^^^^
-The Flask-OAuthlib parameters defines the remote application OAuth endpoints as
-well as the client id and secret. Full description of these parameters are
-given in the `Flask-OAuthlib documentation
-<https://flask-oauthlib.readthedocs.io/en/latest/client.html>`_.
-
-Normally you will have to browse the remote application's API documentation to
-find which URLs and scopes to use.
-
-Below is an example for GitHub:
-
-.. code-block:: python
-
-    OAUTHCLIENT_REMOTE_APPS = dict(
-        github=dict(
-            # ...
-            params=dict(
-                request_token_params={'scope': 'user:email'},
-                base_url='https://api.github.com/',
-                request_token_url=None,
-                access_token_url="https://github.com/login/oauth/access_token",
-                access_token_method='POST',
-                authorize_url="https://github.com/login/oauth/authorize",
-                app_key="GITHUB_APP_CREDENTIALS",
-            )
-        )
-    )
-
-    GITHUB_APP_CREDENTIALS=dict(
-        consumer_key="changeme"
-        consumer_secret="changeme"
-    )
-
-The ``app_key`` parameter allows you to put your sensitive client id and secret
-in your instance configuration (``var/invenio.base-instance/invenio.cfg``).
-
-Handlers
-^^^^^^^^
-Handlers allow customizing oauthclient endpoints for each remote
-application:
-
-- Authorized endpoint: ``/oauth/authorized/<REMOTE APP>/``.
-- Disconnect endpoint: ``/oauth/disconnect/<REMOTE APP>/``.
-- Sign up endpoint: ``/oauth/login/<REMOTE APP>/``.
-
-By default only authorized and disconnect handlers are required, and Invenio
-provide default implementation that stores the access token in the user session
-as well as to the database if the user is authenticated:
-
-
-.. code-block:: python
-
-    OAUTHCLIENT_REMOTE_APPS = dict(
-        myapp=dict(
-            # ...
-            authorized_handler="invenio_oauthclient.handlers"
-                       ":authorized_default_handler",
-            disconnect_handler="invenio_oauthclient.handlers"
-                       ":disconnect_handler",
-            )
-            # ...
-        )
-    )
-
-If you want to provide sign in/up functionality using oauthclient, Invenio
-comes with a default handler that will try to find a matching local user for
-a given authorize request.
-
-.. code-block:: python
-
-    OAUTHCLIENT_REMOTE_APPS = dict(
-        orcid=dict(
-            # ...
-            authorized_handler="invenio_oauthclient.handlers"
-                       ":authorized_signup_handler",
-            disconnect_handler="invenio_oauthclient.handlers"
-                       ":disconnect_handler",
-            )
-            signup_handler=dict(
-                info="invenio_oauthclient.contrib.orcid:account_info",
-                info_serializer="invenio_oauthclient.contrib.orcid:account_info_serializer",
-                setup="invenio_oauthclient.contrib.orcid:account_setup",
-                view="invenio_oauthclient.handlers:signup_handler",
-                groups="invenio_oauthclient.handlers:signup_handler",
-                groups_serializer="invenio_oauthclient.handlers:groups_serializer",
-            ),
-            # ...
-        )
-    )
+OAuth endpoints
+^^^^^^^^^^^^^^^
+The OAuth endpoints and required scopes are provider-specific; with ``RemoteApp`` they are expressed via ``server_metadata`` (a ``ServerMetadata``) or, for OIDC, discovered automatically from a ``server_metadata``.
+See ``invenio_oauthclient.remote_apps.contrib`` for per-provider examples.
 
 Custom remote application
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Some OAuth services require a specific handling of OAuth requests. If the
-standard flask-oauthlib.client.OAuthRemoteApp does not support it, it is
-possible to replace the standard OAuthRemoteApp for all remote application
-by referring to the custom class with the configuration variable
-``OAUTHCLIENT_REMOTE_APP`` or for only one remote application by
-setting ``remote_app`` in your remote application configuration.
+Some OAuth/OIDC providers require a specific handling of the OAuth requests (e.g. custom claim parsing, extra user-info requests or custom group/role mapping).
+This is achieved by subclassing ``RemoteApp`` (or ``OIDCRemoteApp`` for OIDC providers) and overriding the relevant methods, such as ``parse_user_info``, ``get_more_user_info`` or ``get_groups``:
 
 .. code-block:: python
 
-    class CustomOAuthRemoteApp(OAuthRemoteApp):
-        pass
+    from invenio_oauthclient.remote_apps.base import RemoteApp
 
-    app.config.update(
-        OAUTHCLIENT_REMOTE_APP=
-            'myproject.mymodule:CustomOAuthRemoteApp'
-    )
+    class MyRemoteApp(RemoteApp):
+        def parse_user_info(self, id_token, extra_user_info):
+            # ... translate the user information ...
+            ...
 
-    # OR
+Pre-configured subclasses for common providers are provided in ``invenio_oauthclient.remote_apps.contrib``.
+The instances of these subclasses are the entries of ``OAUTHCLIENT_REMOTE_APPS``.
 
-    app.config.update(
-        OAUTHCLIENT_REMOTE_APPS=dict(
-            custom_app=dict(
-                # ...
-                remote_app=
-                    'myproject.mymodule:CustomOAuthRemoteApp'
-            )
-        )
-    )
+Since a remote application is an instance, the same subclass can be configured multiple times to register several variants (e.g. a sandbox and a production endpoint) under different names:
 
+.. code-block:: python
+
+    from invenio_oauthclient.remote_apps.contrib import ORCIDRemoteApp, ORCIDSandboxRemoteApp
+
+    OAUTHCLIENT_REMOTE_APPS = [
+        ORCIDRemoteApp(client_id="changeme", client_secret="changeme"),
+        ORCIDSandboxRemoteApp(client_id="changeme", client_secret="changeme"),
+    ]
+
+The sensitive client id and secret are read from the instance configuration; it is recommended to pass them via ``InstanceConfig``/``invenio.cfg`` rather than hard-coding them in the module.
 """
 
-from .remote_apps import OIDCRemoteApp
 from .utils import _create_registrationform
 
-OAUTHCLIENT_REMOTE_APPS = [
-    # Randomized test OP: https://oauth.sdk42.com/
-    # keyword: "hosted mock oidc provider"
-    OIDCRemoteApp(
-        name="test",
-        server_metadata="https://oauth.wiremockapi.cloud/.well-known/openid-configuration",
-        client_id="dev",
-        client_secret="the test idp takes any secret",
-        scope="openid email profile extras",
-    ),
-    OIDCRemoteApp(
-        name="test2",
-        server_metadata="https://oidcmock.dev/.well-known/openid-configuration",
-        client_id="confidential_client",
-        client_secret="somesecretthisis",
-        scope="openid email profile extras",
-        title="Yet another Test",
-        icon="fa fa-github",
-        client_kwargs={"token_endpoint_auth_method": "client_secret_post"},
-    ),
-]
+OAUTHCLIENT_REMOTE_APPS = []
 """Configuration of remote applications."""
 
 OAUTHCLIENT_SESSION_KEY_PREFIX = "oauth_token"
 """Session key prefix used when storing the access token for a remote app."""
-
-OAUTHCLIENT_STATE_EXPIRES = 300
-"""Number of seconds after which the state token expires."""
-
-OAUTHCLIENT_STATE_ENABLED = True
-"""Internal variable used to disable state validation during tests."""
 
 OAUTHCLIENT_SIGNUP_FORM = _create_registrationform
 """Function called to render the sign up form after authorization succeeded."""
 
 OAUTHCLIENT_SIGNUP_TEMPLATE = "invenio_oauthclient/signup.html"
 """Template for the signup page."""
-
-OAUTHCLIENT_REST_REMOTE_APPS = {}
-"""Configuration of remote rest applications."""
 
 OAUTHCLIENT_REST_DEFAULT_AUTHORIZED_REDIRECT_URL = "/"
 
@@ -367,9 +196,6 @@ OAUTHCLIENT_REST_DEFAULT_DISCONNECT_REDIRECT_URL = "/"
 
 OAUTHCLIENT_REST_DEFAULT_ERROR_REDIRECT_URL = "/"
 """Configuration of default error redirect URL."""
-
-OAUTHCLIENT_REST_DEFAULT_RESPONSE_HANDLER = None
-"""Default REST response handler."""
 
 OAUTHCLIENT_AUTO_REDIRECT_TO_EXTERNAL_LOGIN = False
 """Redirect to the only external login service under specific conditions.

@@ -458,6 +458,11 @@ def _render_signup_form(remote_app: RemoteApp, form, account_info: dict):
 
 
 def fetch_token(remote_app_name: str):
+    """Fetch the cached token for a remote app for the current user.
+
+    This is used when creating requests with the remote app client, e.g.
+    ``current_oauthclient.clients[NAME].client.get("/path/to/resource")``.
+    """
     # This fetches the token for the given remote app for the current user;
     # used when creating requests with the remote app client, e.g.
     # `current_oauthclient.clients[NAME].client.get("/path/to/resource")`
@@ -488,6 +493,11 @@ def fetch_token(remote_app_name: str):
 
 
 def refresh_token(remote_app_name: str, token, refresh_token=None, access_token=None):
+    """Refresh the stored token for a remote app, persisting it to the session.
+
+    This is used by the Authlib ``token_updater`` callback to keep the session and
+    database in sync when a token is refreshed.
+    """
     # TODO this needs to be tested!
     remote_app = current_oauthclient.clients[remote_app_name]
     if not current_user.is_authenticated:

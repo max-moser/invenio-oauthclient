@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 TU Wien.
 # SPDX-License-Identifier: MIT
 
+"""REST (JSON/HTTP) blueprints for the OAuth client."""
+
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from flask import (
@@ -40,6 +42,7 @@ def _get_rest_redirect_url(kind: str) -> str:
 
 
 def response_handler(url: str, payload: dict | None = None):
+    """Build a redirect response that carries the given payload as query args."""
     scheme, netloc, path, query, fragment = urlsplit(url)
     qs = parse_qs(query)
     if payload:
@@ -69,6 +72,7 @@ def login(remote_app: RemoteApp):
 @rest_blueprint.route("/authorized/<remote_app:remote_app>")
 @link_only_requires_login
 def oauth_authorize(remote_app: RemoteApp):
+    """Handle the OAuth callback after the provider redirected the user back."""
     # Note: Authlib takes care of ID token validation (aud, iss, etc.)
     if (to_url := core_authorized_handler(remote_app)) is not None:
         return redirect(to_url)
@@ -85,6 +89,7 @@ def oauth_authorize(remote_app: RemoteApp):
 
 @rest_blueprint.route("/signup/<remote_app:remote_app>", methods=["GET", "POST"])
 def register(remote_app: RemoteApp):
+    """Show or process the sign-up form for a pending remote account."""
     # TODO a KeyError here should redirect to the login, i suppose
     user_info = session[f"{remote_app.name}_userinfo"]
     token = session[f"{remote_app.name}_token"]
@@ -122,6 +127,7 @@ def register(remote_app: RemoteApp):
 @rest_blueprint.route("/disconnect/<remote_app:remote_app>")
 @require_more_than_one_external_account
 def disconnect(remote_app: RemoteApp):
+    """Unlink the remote account of the current user from the given provider."""
     if not current_user.is_authenticated:
         url = current_app.config.get("OAUTHCLIENT_REST_DEFAULT_ERROR_REDIRECT_URL", "/")
         return response_handler(

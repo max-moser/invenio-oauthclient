@@ -4,19 +4,64 @@
 
 """Test helpers."""
 
-import os
-from copy import deepcopy
-
 import pytest
 from flask import Flask
-from flask_oauthlib.client import OAuth as FlaskOAuth
-from flask_oauthlib.client import OAuthRemoteApp
-from invenio_db import InvenioDB, db
-from sqlalchemy_utils.functions import create_database, database_exists
+from invenio_db import db
 
 from invenio_oauthclient import InvenioOAuthClient
-from invenio_oauthclient.contrib.keycloak.settings import KeycloakSettingsHelper
-from invenio_oauthclient.contrib.orcid import REMOTE_APP
+from invenio_oauthclient.data import ServerMetadata
+from invenio_oauthclient.remote_apps.base import RemoteApp
+
+
+class _CustomRemoteApp(RemoteApp):
+    """Custom ``RemoteApp`` used for testing."""
+
+    def parse_user_info(self, id_token, extra_user_info):
+        """Build a minimal user info."""
+        from invenio_oauthclient.data import UserInfo
+
+        return UserInfo(
+            user={
+                "active": True,
+                "email": "custom@example.org",
+                "profile": {"full_name": "Custom User"},
+            },
+            external_id="custom-id",
+            external_method=self.name,
+            extra_data={},
+        )
+
+
+def _custom_remote_app(name="custom_app", **kwargs):
+    """Build a custom remote app for the factory tests."""
+    return _CustomRemoteApp(
+        name=name,
+        client_id="custom_id",
+        client_secret="custom_secret",
+        scope="",
+        server_metadata=ServerMetadata(
+            access_token_url="https://foo.bar/oauth/access_token",
+            authorize_url="https://foo.bar/oauth/authorize",
+            api_base_url="https://foo.bar/",
+        ),
+        **kwargs,
+    )
+
+
+def _make_app(name="testapp"):
+    """Build a Flask app with a minimal test configuration."""
+    app = Flask(name)
+    app.config.update(
+        TESTING=True,
+        SECRET_KEY="TEST",
+        SQLALCHEMY_DATABASE_URI="sqlite://",
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        SERVER_NAME="localhost",
+    )
+    app.url_map.converters["remote_app"] = __import__(
+        "invenio_oauthclient.views.converter", fromlist=["RemoteAppConverter"]
+    ).RemoteAppConverter
+    return app
 
 
 def test_version():
@@ -29,99 +74,71 @@ def test_version():
 def test_init():
     """Test extension initialization."""
     app = Flask("testapp")
-    FlaskOAuth(app)
     ext = InvenioOAuthClient(app)
     assert "invenio-oauthclient" in app.extensions
+    assert isinstance(ext, InvenioOAuthClient)
 
     app = Flask("testapp")
-    ext = InvenioOAuthClient(app)
-    assert "invenio-oauthclient" in app.extensions
-
-    app = Flask("testapp")
-    FlaskOAuth(app)
     ext = InvenioOAuthClient()
     assert "invenio-oauthclient" not in app.extensions
     ext.init_app(app)
     assert "invenio-oauthclient" in app.extensions
 
 
-class _CustomOAuthRemoteApp(OAuthRemoteApp):
-    """Custom OAuthRemoteApp used for testing."""
-
-
-def test_standard_remote_app_factory(base_app):
-    """Test standard remote_app class."""
-    base_app.config.update(OAUTHCLIENT_REMOTE_APPS={"custom_app": REMOTE_APP})
-    FlaskOAuth(base_app)
-    InvenioOAuthClient(base_app)
-    assert isinstance(
-        base_app.extensions["oauthlib.client"].remote_apps["custom_app"], OAuthRemoteApp
-    )
-    assert not isinstance(
-        base_app.extensions["oauthlib.client"].remote_apps["custom_app"],
-        _CustomOAuthRemoteApp,
-    )
-
-
-def test_remote_app_factory_global_customization(base_app):
-    """Test remote_app override with global variable."""
-    base_app.config.update(
-        OAUTHCLIENT_REMOTE_APP=_CustomOAuthRemoteApp,
-        OAUTHCLIENT_REMOTE_APPS={"custom_app": REMOTE_APP},
-    )
-    FlaskOAuth(base_app)
-    InvenioOAuthClient(base_app)
-    assert isinstance(
-        base_app.extensions["oauthlib.client"].remote_apps["custom_app"],
-        _CustomOAuthRemoteApp,
-    )
-
-
-def test_remote_app_factory_local_customization(base_app):
-    """Test custom remote_app for one app only."""
-    config_for_one_app = deepcopy(REMOTE_APP)
-    config_for_one_app["remote_app"] = _CustomOAuthRemoteApp
-    base_app.config.update(OAUTHCLIENT_REMOTE_APPS={"custom_app": config_for_one_app})
-    FlaskOAuth(base_app)
-    InvenioOAuthClient(base_app)
-    assert isinstance(
-        base_app.extensions["oauthlib.client"].remote_apps["custom_app"],
-        _CustomOAuthRemoteApp,
-    )
-
-
-def test_db(request):
-    """Test database backend."""
-    app = Flask(__name__)
-    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
-        "SQLALCHEMY_DATABASE_URI", "sqlite://"
-    )
-    InvenioDB(app)
-    FlaskOAuth(app)
+def test_remote_app_registration():
+    """Test that ``RemoteApp`` instances get registered with Authlib."""
+    app = _make_app()
+    app.config["OAUTHCLIENT_REMOTE_APPS"] = [_custom_remote_app()]
     InvenioOAuthClient(app)
+    state = app.extensions["invenio-oauthclient"]
 
-    def teardown():
-        with app.app_context():
-            db.drop_all()
+    assert "custom_app" in state.clients
+    registered = state.clients["custom_app"]
+    assert isinstance(registered, RemoteApp)
+    assert registered.client_id == "custom_id"
 
-    request.addfinalizer(teardown)
+    # The Authlib client should have been created by ``register``.
+    assert registered.client is not None
 
-    with app.app_context():
-        is_sqllite = (
-            str(db.engine.url.render_as_string(hide_password=False)) == "sqlite://"
-        )
-        db_exists = database_exists(
-            str(db.engine.url.render_as_string(hide_password=False))
-        )
-        if not is_sqllite and not db_exists:
-            create_database(str(db.engine.url.render_as_string(hide_password=False)))
-        db.create_all()
-        tables = list(
-            filter(
-                lambda table: table.startswith("oauthclient"), db.metadata.tables.keys()
-            )
-        )
-        assert len(tables) == 2
+
+def test_remote_app_hidden_is_callable():
+    """Test the ``is_hidden`` property, including its callable form."""
+    app = _make_app()
+    app.config["OAUTHCLIENT_REMOTE_APPS"] = [
+        _custom_remote_app(name="hidden_true", hidden=True),
+        _custom_remote_app(name="hidden_false", hidden=False),
+        _custom_remote_app(name="hidden_lambda", hidden=lambda: True),
+    ]
+    InvenioOAuthClient(app)
+    state = app.extensions["invenio-oauthclient"]
+
+    assert state.clients["hidden_true"].is_hidden is True
+    assert state.clients["hidden_false"].is_hidden is False
+    assert state.clients["hidden_lambda"].is_hidden is True
+
+
+def test_remote_app_import_string():
+    """Test that ``OAUTHCLIENT_REMOTE_APPS`` accepts import strings."""
+    import sys
+    import types
+
+    # Create a module with a module-level RemoteApp *instance* that can be
+    # referenced by an import string.
+    app = _make_app()
+    module = types.ModuleType("_test_oauthclient_remote_app")
+    module.remote_app = _custom_remote_app(name="imported")
+
+    # Make the remote app importable
+    sys.modules[module.__name__] = module
+    app.config["OAUTHCLIENT_REMOTE_APPS"] = [f"{module.__name__}.remote_app"]
+
+    try:
+        InvenioOAuthClient(app)
+        state = app.extensions["invenio-oauthclient"]
+        assert "imported" in state.clients
+        assert isinstance(state.clients["imported"], RemoteApp)
+    finally:
+        sys.modules.pop(module.__name__, None)
 
 
 @pytest.mark.skip(
@@ -144,22 +161,3 @@ def test_alembic(app):
         ext.alembic.downgrade(target="96e796392533")
         ext.alembic.upgrade()
         assert not ext.alembic.compare_metadata()
-
-
-@pytest.mark.parametrize("hide_when", [True, False, lambda: True, lambda: False])
-def test_remote_app_factory_hide_when(base_app, hide_when):
-    """Test standard remote_app class hide_when attribute."""
-    base_url, realm = "http://localhost:8080", "test"
-    helper = KeycloakSettingsHelper(
-        title="Keycloak",
-        description="",
-        base_url=base_url,
-        realm=realm,
-        hide_when=hide_when,
-    )
-    KEYCLOAK_REMOTE_APP = helper.remote_app
-    base_app.config.update(OAUTHCLIENT_REMOTE_APPS={"remote_app": KEYCLOAK_REMOTE_APP})
-    FlaskOAuth(base_app)
-    InvenioOAuthClient(base_app)
-    config_app = base_app.config["OAUTHCLIENT_REMOTE_APPS"]["remote_app"]
-    assert config_app["hide"] == (hide_when() if callable(hide_when) else hide_when)

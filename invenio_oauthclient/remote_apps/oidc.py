@@ -11,7 +11,10 @@ from .base import RemoteApp
 
 
 class OIDCRemoteApp(RemoteApp):
+    """A remote app that speaks the OpenID Connect protocol."""
+
     def get_more_user_info(self, access_token: str) -> dict:
+        """Fetch additional user info from the provider's ``userinfo`` endpoint."""
         try:
             remote_user_info = self.client.userinfo()
             return dict(remote_user_info)
@@ -20,6 +23,7 @@ class OIDCRemoteApp(RemoteApp):
             return {}
 
     def parse_user_info(self, id_token: dict, extra_user_info: dict) -> UserInfo:
+        """Translate the OpenID Connect claims into an Invenio ``UserInfo``."""
         email = id_token.get("email") or extra_user_info["email"]
         full_name = id_token.get("name") or extra_user_info.get("name")
         username = id_token.get("preferred_username") or extra_user_info.get(

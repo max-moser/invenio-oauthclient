@@ -3,12 +3,10 @@
 
 """Test case for models."""
 
-from invenio_db import db
-
 from invenio_oauthclient.models import RemoteAccount, RemoteToken
 
 
-def test_get_create_remote_account(app, models_fixture):
+def test_get_create_remote_account(app, db, users):
     """Test create remote account."""
     created_acc = RemoteAccount.create(1, "dev", {"somekey": "somevalue"})
     assert created_acc
@@ -21,7 +19,7 @@ def test_get_create_remote_account(app, models_fixture):
     assert RemoteAccount.get(1, "dev") is None
 
 
-def test_get_create_remote_token(app, models_fixture):
+def test_get_create_remote_token(app, db, users):
     """Test create remote token."""
     existing_email = "existing@inveniosoftware.org"
     datastore = app.extensions["invenio-accounts"].datastore
@@ -49,7 +47,7 @@ def test_get_create_remote_token(app, models_fixture):
     assert RemoteToken.query.count() == 0
 
 
-def test_get_regression(app, models_fixture):
+def test_get_regression(app, db, users):
     """Test regression."""
     datastore = app.extensions["invenio-accounts"].datastore
 
@@ -72,13 +70,15 @@ def test_get_regression(app, models_fixture):
     )
 
 
-def test_repr(app, models_fixture):
+def test_repr(app, db, users):
     """Test representation of RemoteAccount and RemoteToken."""
     datastore = app.extensions["invenio-accounts"].datastore
     user = datastore.find_user(email="existing@inveniosoftware.org")
 
-    assert "Remote Token <token_type=type access_token=****oken>" == repr(
-        RemoteToken.create(user.id, "dev", "mytoken", "mysecret", token_type="type")
+    remote_token = RemoteToken.create(
+        user.id, "dev", "mytoken", "mysecret", token_type="type"
     )
+    assert "Remote Token <token_type=type access_token=****oken>" == repr(remote_token)
 
-    assert "Remote Account <id=1, user_id=1>" == repr(RemoteAccount.get(user.id, "dev"))
+    remote_acc = RemoteAccount.get(user.id, "dev")
+    assert f"Remote Account <id={remote_acc.id}, user_id={user.id}>" == repr(remote_acc)

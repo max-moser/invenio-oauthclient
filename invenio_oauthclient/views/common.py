@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 TU Wien.
 # SPDX-License-Identifier: MIT
 
+"""Shared logic used by both the UI and REST OAuth blueprints."""
+
 from dataclasses import asdict
 from functools import partial, wraps
 
@@ -72,6 +74,7 @@ def _handle_unmanaged_roles(
 
 
 def core_authorized_handler(remote_app: RemoteApp) -> str | None:
+    """Run the shared authorized-callback logic, returning a redirect URL or ``None``."""
     # Note: Authlib takes care of ID token validation (aud, iss, etc.)
     try:
         token = remote_app.client.authorize_access_token()
@@ -83,7 +86,9 @@ def core_authorized_handler(remote_app: RemoteApp) -> str | None:
     access_token = token.get("access_token")
     extra_user_info = LazyDict(partial(remote_app.get_more_user_info, access_token))
     try:
-        user_info = remote_app.parse_user_info(token.get("userinfo", {}), extra_user_info)
+        user_info = remote_app.parse_user_info(
+            token.get("userinfo", {}), extra_user_info
+        )
     except OAuthRejectedRequestError as e:
         current_app.logger.warning(e.message, exc_info=True)
         flash(_("This account is not allowed to register."), category="danger")
@@ -167,6 +172,7 @@ def core_authorized_handler(remote_app: RemoteApp) -> str | None:
 def complete_registration(
     remote_app: RemoteApp, form: Form, user_info: UserInfo, token: dict
 ) -> User:
+    """Complete the registration of a pending user and return the created user."""
     user = oauth_register(
         form,
         user_info.user,

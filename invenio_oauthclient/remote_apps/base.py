@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 TU Wien.
 # SPDX-License-Identifier: MIT
 
+"""Base classes for ``RemoteApp``-based providers."""
+
 from abc import ABC
 from collections.abc import Callable
 from dataclasses import asdict
@@ -17,6 +19,8 @@ from ..models import RemoteAccount, RemoteToken, UserIdentity
 
 
 class RemoteApp(ABC):
+    """Base class that wraps an Authlib ``FlaskOAuth2App`` with app-specific logic."""
+
     def __init__(
         self,
         name: str,
@@ -34,6 +38,7 @@ class RemoteApp(ABC):
         client_kwargs: dict | None = None,
         logout_url: str | None = None,
     ):
+        """Initialize the remote app configuration."""
         self.name = name
         self.client_id = client_id
         self.client_secret = client_secret
@@ -82,6 +87,7 @@ class RemoteApp(ABC):
         return f"{url.rstrip('/')}/{suffix}"
 
     def register(self, oauth: OAuth) -> FlaskOAuth2App:
+        """Register this remote app with an Authlib ``OAuth`` instance."""
         # Drop unset metadata values so that, e.g., an empty ``userinfo_endpoint``
         # default does not get spread into ``oauth.register`` (which would break
         # ``client.userinfo()`` on providers using fixed ``server_metadata``).
@@ -151,6 +157,7 @@ class RemoteApp(ABC):
         refresh_token: str | None = None,
         expires_at: datetime | None = None,
     ) -> None:
+        """Persist the ``UserIdentity`` and ``RemoteToken`` for the given user."""
         user_identity = (
             db.session.query(UserIdentity)
             .filter(UserIdentity.user == user, UserIdentity.method == self.name)

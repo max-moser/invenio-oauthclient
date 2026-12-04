@@ -6,574 +6,240 @@
 
 """Pytest configuration."""
 
-import json
-import os
-import shutil
-import tempfile
-
 import pytest
-from flask import Flask
-from flask_mail import Mail
-from flask_menu import Menu as FlaskMenu
-from invenio_accounts import InvenioAccounts
-from invenio_celery import InvenioCelery
-from invenio_db import InvenioDB, db
-from invenio_i18n import Babel, InvenioI18N
-from invenio_userprofiles import InvenioUserProfiles
-from invenio_userprofiles.ext import finalize_app as userprofiles_finalize_app
-from invenio_userprofiles.views import create_blueprint
-from sqlalchemy_utils.functions import create_database, database_exists, drop_database
-
-from invenio_oauthclient import InvenioOAuthClient, InvenioOAuthClientREST
-from invenio_oauthclient.contrib.cern_openid import REMOTE_APP as CERN_OPENID_REMOTE_APP
-from invenio_oauthclient.contrib.cern_openid import (
-    REMOTE_REST_APP as CERN_OPENID_REMOTE_REST_APP,
+from flask_webpackext.manifest import (
+    JinjaManifest,
+    JinjaManifestEntry,
+    JinjaManifestLoader,
 )
-from invenio_oauthclient.contrib.eosc_aai import REMOTE_APP as EOSC_AAI_REMOTE_APP
-from invenio_oauthclient.contrib.github import REMOTE_APP as GITHUB_REMOTE_APP
-from invenio_oauthclient.contrib.github import REMOTE_REST_APP as GITHUB_REMOTE_REST_APP
-from invenio_oauthclient.contrib.globus import REMOTE_APP as GLOBUS_REMOTE_APP
-from invenio_oauthclient.contrib.globus import REMOTE_REST_APP as GLOBUS_REMOTE_REST_APP
-from invenio_oauthclient.contrib.keycloak import KeycloakSettingsHelper
-from invenio_oauthclient.contrib.orcid import REMOTE_APP as ORCID_REMOTE_APP
-from invenio_oauthclient.contrib.orcid import REMOTE_REST_APP as ORCID_REMOTE_REST_APP
-from invenio_oauthclient.utils import _create_registrationform
-from invenio_oauthclient.views.client import blueprint as blueprint_client
-from invenio_oauthclient.views.client import rest_blueprint
-from invenio_oauthclient.views.settings import blueprint as blueprint_settings
+from invenio_app.factory import create_app as create_invenio
+from invenio_db import db
 
-from invenio_oauthclient._compat import monkey_patch_werkzeug  # noqa isort:skip
-
-from flask_oauthlib.client import OAuth as FlaskOAuth
-from flask_oauthlib.client import OAuthResponse
+from invenio_oauthclient.data import ServerMetadata, UserInfo
+from invenio_oauthclient.remote_apps.base import RemoteApp
+from invenio_oauthclient.remote_apps.contrib import (
+    CernOpenIDRemoteApp,
+    CernRemoteApp,
+    EoscAAIRemoteApp,
+    GitHubRemoteApp,
+    GlobusRemoteApp,
+    KeycloakRemoteApp,
+    ORCIDSandboxRemoteApp,
+)
 
 
-@pytest.fixture
-def base_app(request):
-    """Flask application fixture without OAuthClient initialized."""
-    # allow HTTP for keycloak tests, and create the KEYCLOAK_REMOTE_APP
-    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
-    base_url, realm = "http://localhost:8080", "test"
-    helper = KeycloakSettingsHelper(
-        title="Keycloak", description="", base_url=base_url, realm=realm
-    )
-    KEYCLOAK_REMOTE_APP = helper.remote_app
+class MockJinjaManifest(JinjaManifest):
+    """Mock webpack manifest to avoid compiling the full assets."""
 
-    instance_path = tempfile.mkdtemp()
-    base_app = Flask("testapp")
-    base_app.config.update(
-        ACCOUNTS_LOCAL_LOGIN_ENABLED=True,
-        TESTING=True,
-        WTF_CSRF_ENABLED=False,
-        LOGIN_DISABLED=False,
-        CELERY_TASK_ALWAYS_EAGER=True,
-        OAUTHCLIENT_SIGNUP_FORM=_create_registrationform,
-        OAUTHCLIENT_REMOTE_APPS={
-            "cern_openid": CERN_OPENID_REMOTE_APP,
-            "orcid": ORCID_REMOTE_APP,
-            "github": GITHUB_REMOTE_APP,
-            "globus": GLOBUS_REMOTE_APP,
-            "keycloak": KEYCLOAK_REMOTE_APP,
-            "eosc_aai": EOSC_AAI_REMOTE_APP,
-        },
-        OAUTHCLIENT_REST_REMOTE_APPS={
-            "cern_openid": CERN_OPENID_REMOTE_REST_APP,
-            "orcid": ORCID_REMOTE_REST_APP,
-            "github": GITHUB_REMOTE_REST_APP,
-            "globus": GLOBUS_REMOTE_REST_APP,
-        },
-        OAUTHCLIENT_STATE_EXPIRES=300,
-        GITHUB_APP_CREDENTIALS={
-            "consumer_key": "github_key_changeme",
-            "consumer_secret": "github_secret_changeme",
-        },
-        ORCID_APP_CREDENTIALS={
-            "consumer_key": "orcid_key_changeme",
-            "consumer_secret": "orcid_secret_changeme",
-        },
-        CERN_APP_OPENID_CREDENTIALS={
-            "consumer_key": "cern_key_changeme",
-            "consumer_secret": "cern_secret_changeme",
-        },
-        GLOBUS_APP_CREDENTIALS={
-            "consumer_key": "globus_key_changeme",
-            "consumer_secret": "globus_secret_changeme",
-        },
-        EOSC_AAI_APP_CREDENTIALS={
-            "consumer_key": "eosc_aai_key_changeme",
-            "consumer_secret": "eosc_aai_secret_changeme",
-        },
-        TEST_APP_CREDENTIALS={
-            "consumer_key": "test_key_changeme",
-            "consumer_secret": "test_secret_changeme",
-        },
-        OAUTHCLIENT_KEYCLOAK_USER_INFO_URL=helper.user_info_url,
-        OAUTHCLIENT_KEYCLOAK_REALM_URL=helper.realm_url,
-        OAUTHCLIENT_KEYCLOAK_VERIFY_AUD=True,
-        OAUTHCLIENT_KEYCLOAK_VERIFY_EXP=False,
-        OAUTHCLIENT_KEYCLOAK_AUD="invenio",
-        KEYCLOAK_APP_CREDENTIALS={
-            "consumer_key": "keycloak_key_changeme",
-            "consumer_secret": "keycloak_secret_changeme",
-        },
-        # use local memory mailbox
-        EMAIL_BACKEND="flask_email.backends.locmem.Mail",
-        SQLALCHEMY_DATABASE_URI=os.getenv("SQLALCHEMY_DATABASE_URI", "sqlite://"),
-        # Alembic runs all migrations in a single transaction, and in
-        # oauthclient the useridentity table can be in state where it's created
-        # and then deleted in the same transaction. On PostgreSQL which
-        # supports transactional DDL therefore fails if we don't run each
-        # migration in its own migration.
-        ALEMBIC_CONTEXT={
-            "transaction_per_migration": True,
-        },
-        SERVER_NAME="localhost",
-        DEBUG=False,
-        SECRET_KEY="TEST",
-        SECURITY_DEPRECATED_PASSWORD_SCHEMES=[],
-        SQLALCHEMY_TRACK_MODIFICATIONS=False,
-        SECURITY_PASSWORD_HASH="plaintext",
-        SECURITY_PASSWORD_SCHEMES=["plaintext"],
-        SECURITY_PASSWORD_SINGLE_HASH=None,
-        TRUSTED_HOSTS=["localhost"],
-        APP_THEME=["semantic-ui"],
-        THEME_ICONS={"semantic-ui": {"link": "linkify icon"}},
-        OAUTHCLIENT_SETTINGS_TEMPLATE="invenio_oauthclient/settings/base.html",
-        USERPROFILES_EXTEND_SECURITY_FORMS=False,
-    )
-    FlaskMenu(base_app)
-    Babel(base_app)
-    Mail(base_app)
-    InvenioDB(base_app)
-    InvenioAccounts(base_app)
-    InvenioI18N(base_app)
-    InvenioCelery(base_app)
+    def __getitem__(self, key):
+        """Get a manifest entry."""
+        return JinjaManifestEntry(key, [key])
 
-    with base_app.app_context():
-        if str(
-            db.engine.url.render_as_string(hide_password=False)
-        ) != "sqlite://" and not database_exists(
-            str(db.engine.url.render_as_string(hide_password=False))
-        ):
-            create_database(str(db.engine.url.render_as_string(hide_password=False)))
-        db.create_all()
-
-    def teardown():
-        with base_app.app_context():
-            db.session.close()
-            if str(db.engine.url.render_as_string(hide_password=False)) != "sqlite://":
-                drop_database(str(db.engine.url.render_as_string(hide_password=False)))
-            shutil.rmtree(instance_path)
-            db.engine.dispose()
-
-    request.addfinalizer(teardown)
-
-    base_app.test_request_context().push()
-
-    return base_app
+    def __getattr__(self, name):
+        """Get a manifest entry."""
+        return JinjaManifestEntry(name, [name])
 
 
-def _init_app(app_):
-    """Init OAuth app."""
-    app_.config.update(
-        WTF_CSRF_ENABLED=False,
-    )
-    FlaskOAuth(app_)
-    InvenioOAuthClient(app_)
-    app_.register_blueprint(blueprint_client)
-    app_.register_blueprint(blueprint_settings)
+class MockManifestLoader(JinjaManifestLoader):
+    """Manifest loader creating a mocked manifest."""
 
-    with app_.app_context():
-        userprofiles_finalize_app(app_)
-
-    return app_
+    def load(self, filepath):
+        """Load the manifest."""
+        return MockJinjaManifest()
 
 
-def _init_app_rest(app_):
-    """Init OAuth rest app."""
-    FlaskOAuth(app_)
-    InvenioOAuthClientREST(app_)
-    app_.register_blueprint(rest_blueprint)
-    return app_
+class TestRemoteApp(RemoteApp):
+    """A configurable ``RemoteApp`` used to exercise the generic views."""
 
-
-@pytest.fixture
-def app(base_app):
-    """Flask application fixture."""
-    return _init_app(base_app)
-
-
-@pytest.fixture
-def app_rest(base_app, views_fixture_rest):
-    """Flask application fixture."""
-    return _init_app_rest(base_app)
-
-
-@pytest.fixture
-def app_with_csrf(base_app):
-    """Flask application fixture with CSRF enabled."""
-    app_ = _init_app(base_app)
-    app_.config.update(
-        WTF_CSRF_ENABLED=True,
-    )
-    return app_
-
-
-@pytest.fixture
-def app_rest_with_userprofiles(app_rest):
-    """Configure userprofiles module with CSRF disabled."""
-    app_rest.config.update(
-        USERPROFILES_EXTEND_SECURITY_FORMS=True,
-        WTF_CSRF_ENABLED=False,
-    )
-    return _init_userprofiles(app_rest)
-
-
-def _init_userprofiles(app_):
-    """Init userprofiles module."""
-    InvenioUserProfiles(app_)
-    app_.register_blueprint(create_blueprint(app_))
-
-    with app_.app_context():
-        userprofiles_finalize_app(app_)
-    return app_
-
-
-@pytest.fixture
-def app_with_userprofiles(app):
-    """Configure userprofiles module with CSRF disabled."""
-    app.config.update(
-        USERPROFILES_EXTEND_SECURITY_FORMS=True,
-        WTF_CSRF_ENABLED=False,
-    )
-    return _init_userprofiles(app)
-
-
-@pytest.fixture
-def app_with_userprofiles_csrf(app):
-    """Configure userprofiles module with CSRF enabled."""
-    app.config.update(
-        USERPROFILES_EXTEND_SECURITY_FORMS=True,
-        WTF_CSRF_ENABLED=True,
-    )
-    return _init_userprofiles(app)
-
-
-@pytest.fixture
-def models_fixture(base_app):
-    """Flask app with example data used to test models."""
-    with base_app.app_context():
-        datastore = base_app.extensions["security"].datastore
-        datastore.create_user(
-            email="existing@inveniosoftware.org", password="tester", active=True
-        )
-        datastore.create_user(
-            email="test2@inveniosoftware.org", password="tester", active=True
-        )
-        datastore.create_user(
-            email="test3@inveniosoftware.org", password="tester", active=True
-        )
-        datastore.commit()
-
-
-@pytest.fixture
-def params():
-    """Fixture for remote app params."""
-
-    def params(x):
+    def get_more_user_info(self, access_token):
+        """Provide a minimal user info dict (avoids calling the provider)."""
         return {
-            "request_token_params": {"scope": ""},
-            "base_url": "https://foo.bar/",
-            "request_token_url": None,
-            "access_token_url": "https://foo.bar/oauth/access_token",
-            "authorize_url": "https://foo.bar/oauth/authorize",
-            "consumer_key": x,
-            "consumer_secret": "testsecret",
-            "app_key": "TEST_APP_CREDENTIALS",
+            "email": self._info_email or "test@example.org",
+            "sub": "test-external-id",
         }
 
-    return params
+    def parse_user_info(self, id_token, extra_user_info):
+        """Build a minimal Invenio user info."""
+        email = id_token.get("email") or extra_user_info.get("email")
+        sub = id_token.get("sub") or extra_user_info.get("sub") or "test-external-id"
+        return UserInfo(
+            user={
+                "email": email or "test@example.org",
+                "profile": {"full_name": "Test User", "username": "testuser"},
+            },
+            external_id=sub,
+            external_method=self.name,
+            extra_data={},
+        )
 
 
-@pytest.fixture
-def remote():
-    """Fixture for remote app."""
-    return type(
-        "test_remote",
-        (),
+def _test_remote_app(
+    name,
+    client_id,
+    title="MyLinkedTestAccount",
+    hidden=False,
+    link_only=False,
+    info_email="test@example.org",
+    api_base_url="https://foo.bar/",
+    authorize_url="https://foo.bar/oauth/authorize",
+    access_token_url="https://foo.bar/oauth/access_token",
+):
+    """Build a test remote app for the view tests."""
+    remote = TestRemoteApp(
+        name=name,
+        client_id=client_id,
+        client_secret="testsecret",
+        scope="",
+        title=title,
+        hidden=hidden,
+        link_only=link_only,
+        server_metadata=ServerMetadata(
+            access_token_url=access_token_url,
+            authorize_url=authorize_url,
+            api_base_url=api_base_url,
+        ),
+    )
+    remote._info_email = info_email
+    return remote
+
+
+@pytest.fixture(scope="module")
+def app_config(app_config):
+    """Build the app configuration for the test apps."""
+    app_config.update(
         {
-            "name": "example_remote",
-            "request_token_params": {"scope": ""},
-            "base_url": "https://foo.bar/",
-            "request_token_url": None,
-            "access_token_url": "https://foo.bar/oauth/access_token",
-            "authorize_url": "https://foo.bar/oauth/authorize",
-            "consumer_key": "testkey",
-            "consumer_secret": "testsecret",
-        },
-    )()
+            "SECRET_KEY": "TEST",
+            "TESTING": True,
+            "DEBUG": False,
+            "TRUSTED_HOSTS": ["localhost"],
+            "SERVER_NAME": "localhost",
+            "SITE_UI_URL": "",
+            "SITE_API_URL": "/api",
+            "WEBPACKEXT_MANIFEST_LOADER": MockManifestLoader,
+            # Add profile + more validation to the registration form
+            "USERPROFILES_EXTEND_SECURITY_FORMS": True,
+        }
+    )
 
-
-@pytest.fixture
-def views_fixture(base_app, params, models_fixture):
-    """Flask application with example data used to test views."""
-    base_app.config["OAUTHCLIENT_REMOTE_APPS"].update(
+    # General OAuthClient configuration
+    app_config.update(
         {
-            "test": {
-                "authorized_handler": lambda *args, **kwargs: "TEST",
-                "params": params("testid"),
-                "title": "MyLinkedTestAccount",
+            "OAUTHCLIENT_SETTINGS_TEMPLATE": "invenio_oauthclient/settings/base.html",
+            "OAUTHCLIENT_REST_DEFAULT_AUTHORIZED_REDIRECT_URL": "/",
+            "OAUTHCLIENT_REST_DEFAULT_SIGNUP_REDIRECT_URL": "/",
+            "OAUTHCLIENT_REST_DEFAULT_DISCONNECT_REDIRECT_URL": "/",
+            "OAUTHCLIENT_REST_DEFAULT_ERROR_REDIRECT_URL": "/",
+        }
+    )
+
+    # Test remote apps
+    app_config.update(
+        {
+            "OAUTHCLIENT_REMOTE_APPS": [
+                GitHubRemoteApp(client_id="github_key", client_secret="github_secret"),
+                ORCIDSandboxRemoteApp(
+                    name="orcid", client_id="orcid_key", client_secret="orcid_secret"
+                ),
+                GlobusRemoteApp(client_id="globus_key", client_secret="globus_secret"),
+                CernRemoteApp(client_id="cern_key", client_secret="cern_secret"),
+                CernOpenIDRemoteApp(client_id="cern_key", client_secret="cern_secret"),
+                EoscAAIRemoteApp(client_id="eosc_key", client_secret="eosc_secret"),
+                KeycloakRemoteApp(
+                    realm_url="http://localhost:8080/auth/realms/test",
+                    name="keycloak",
+                    client_id="keycloak_key",
+                    client_secret="keycloak_secret",
+                ),
+                _test_remote_app("test", "testid"),
+                _test_remote_app(
+                    "test_invalid", "test_invalidid", title="Test Invalid"
+                ),
+                _test_remote_app("full", "fullid", title="Full"),
+                _test_remote_app("hidden", "hiddenid", title="Hidden", hidden=True),
+                _test_remote_app(
+                    "link_only", "linkonlyid", title="Link only", link_only=True
+                ),
+            ],
+            "GITHUB_APP_CREDENTIALS": {
+                "client_id": "github_key_changeme",
+                "client_secret": "github_secret_changeme",
             },
-            "test_invalid": {
-                "authorized_handler": lambda *args, **kwargs: "TEST",
-                "params": params("test_invalidid"),
-                "title": "Test Invalid",
+            "ORCID_APP_CREDENTIALS": {
+                "client_id": "orcid_key_changeme",
+                "client_secret": "orcid_secret_changeme",
             },
-            "full": {
-                "params": params("fullid"),
-                "title": "Full",
+            "CERN_APP_OPENID_CREDENTIALS": {
+                "client_id": "cern_key_changeme",
+                "client_secret": "cern_secret_changeme",
             },
-            "hidden": {
-                "params": params("hiddenid"),
-                "title": "Hidden",
-                "hide": True,
+            "GLOBUS_APP_CREDENTIALS": {
+                "client_id": "globus_key_changeme",
+                "client_secret": "globus_secret_changeme",
             },
-            "link_only": {
-                "params": params("linkonlyid"),
-                "title": "Link only",
-                "link_only": True,
+            "EOSC_AAI_APP_CREDENTIALS": {
+                "client_id": "eosc_aai_key_changeme",
+                "client_secret": "eosc_aai_secret_changeme",
+            },
+            "TEST_APP_CREDENTIALS": {
+                "client_id": "test_key_changeme",
+                "client_secret": "test_secret_changeme",
             },
         }
     )
 
-    return _init_app(base_app)
+    return app_config
+
+
+@pytest.fixture(scope="module")
+def search():
+    """Search fixture override to avoid the search requirement."""
+    return
+
+
+@pytest.fixture(scope="module")
+def create_app(instance_path):
+    """Flask application fixture."""
+    return create_invenio
 
 
 @pytest.fixture
-def views_fixture_rest(base_app, params, models_fixture):
-    """Flask application with example data used to test views."""
-    base_app.config["OAUTHCLIENT_REST_REMOTE_APPS"].update(
-        {
-            "test": {
-                "authorized_handler": lambda *args, **kwargs: "TEST",
-                "authorized_redirect_url": "/",
-                "disconnect_redirect_url": "/",
-                "signup_redirect_url": "/",
-                "error_redirect_url": "/",
-                "params": params("testid"),
-                "title": "MyLinkedTestAccount",
-            },
-            "test_invalid": {
-                "authorized_handler": lambda *args, **kwargs: "TEST",
-                "authorized_redirect_url": "/",
-                "disconnect_redirect_url": "/",
-                "signup_redirect_url": "/",
-                "error_redirect_url": "/",
-                "params": params("test_invalidid"),
-                "title": "Test Invalid",
-            },
-            "full": {
-                "params": params("fullid"),
-                "authorized_redirect_url": "/",
-                "disconnect_redirect_url": "/",
-                "signup_redirect_url": "/",
-                "error_redirect_url": "/",
-                "title": "Full",
-            },
-            "hidden": {
-                "params": params("hiddenid"),
-                "authorized_redirect_url": "/",
-                "disconnect_redirect_url": "/",
-                "signup_redirect_url": "/",
-                "error_redirect_url": "/",
-                "title": "Hidden",
-                "hide": True,
-            },
-            "link_only": {
-                "params": params("linkonlyid"),
-                "authorized_redirect_url": "/",
-                "disconnect_redirect_url": "/",
-                "signup_redirect_url": "/",
-                "error_redirect_url": "/",
-                "title": "Link only",
-                "link_only": True,
-            },
-        }
-    )
-
-
-@pytest.fixture
-def example_github(request):
-    """ORCID example data."""
-    return {
-        "name": "Josiah Carberry",
-        "expires_in": 3599,
-        "access_token": "test_access_token",
-        "refresh_token": "test_refresh_token",
-        "scope": "/authenticate",
-        "token_type": "bearer",
-    }
-
-
-@pytest.fixture
-def example_globus(request):
-    """Globus example data."""
-    return (
-        {
-            "identity_provider_display_name": "Globus ID",
-            "sub": "1142af3a-fea4-4df9-afe2-865ccd68bfdb",
-            "preferred_username": "carberry@inveniosoftware.org",
-            "identity_provider": "41143743-f3c8-4d60-bbdb-eeecaba85bd9",
-            "organization": "Globus",
-            "email": "carberry@inveniosoftware.org",
-            "name": "Josiah Carberry",
-        },
-        {
-            "expires_in": 3599,
-            "resource_server": "auth.globus.org",
-            "state": "test_state",
-            "access_token": "test_access_token",
-            "id_token": "header.test-oidc-token.pub-key",
-            "other_tokens": [],
-            "scope": "profile openid email",
-            "token_type": "Bearer",
-        },
-        {
-            "identities": [
-                {
-                    "username": "carberry@inveniosoftware.org",
-                    "status": "used",
-                    "name": "Josiah Carberry",
-                    "email": "carberry@inveniosoftware.org",
-                    "identity_provider": "927d7238-f917-4eb2-9ace-c523fa9ba34e",
-                    "organization": "Globus",
-                    "id": "3b843349-4d4d-4ef3-916d-2a465f9740a9",
-                }
-            ]
-        },
-    )
-
-
-@pytest.fixture
-def example_orcid(request):
-    """ORCID example data."""
-    return {
-        "name": "Josiah Carberry",
-        "expires_in": 3599,
-        "orcid": "0000-0002-1825-0097",
-        "access_token": "test_access_token",
-        "refresh_token": "test_refresh_token",
-        "scope": "/authenticate",
-        "token_type": "bearer",
-    }, {
-        "external_id": "0000-0002-1825-0097",
-        "external_method": "orcid",
-        "user": {"profile": {"full_name": "Josiah Carberry"}},
-    }
+def app_with_csrf(app):
+    """Flask application fixture with CSRF enabled."""
+    app.config["WTF_CSRF_ENABLED"] = True
+    return app
 
 
 @pytest.fixture()
-def example_cern(request):
-    """CERN example data."""
-    file_path = os.path.join(
-        os.path.dirname(__file__), "data/oauth_response_content.json"
-    )
-    with open(file_path) as response_file:
-        json_data = response_file.read()
-
-    return (
-        OAuthResponse(resp=None, content=json_data, content_type="application/json"),
-        {
-            "access_token": "test_access_token",
-            "token_type": "bearer",
-            "expires_in": 1199,
-            "refresh_token": "test_refresh_token",
-        },
-        {
-            "user": {
-                "email": "test.account@cern.ch",
-                "profile": {"username": "taccount", "full_name": "Test Account"},
-            },
-            "external_id": "123456",
-            "external_method": "cern",
-            "active": True,
-        },
-    )
-
-
-@pytest.fixture
-def example_eosc_aai():
-    """Example EOSC AAI response data."""
-    example_data = {
-        "sub": "28c5353b8bb34984a8bd4169ba94c606@eosc-federation.eu",
-        "name": "Jane Doe",
-        "given_name": "Jane",
-        "family_name": "Doe",
-        "email": "jane.doe@example.org",
-        "eunode_projects": [
-            "pp-0190356a-ac97-db53-21c0-df7cd31a47c4",
-            "gp-01903568-c385-49ba-0356-1b4ac60a90ec",
-            "gp-0190356b-25a5-4f61-f926-38f9e0cd541a",
-        ],
-        "entitlements": [
-            "urn:geant:eosc-federation.eu:group:pp-0190356a-ac97-db53-21c0-df7cd31a47c4",
-            "urn:geant:eosc-federation.eu:group:gp-01903568-c385-49ba-0356-1b4ac60a90ec:role=owner",
-            "urn:geant:eosc-federation.eu:group:gp-0190356b-25a5-4f61-f926-38f9e0cd541a:role=member",
-        ],
-    }
-
-    example_account_info = {
-        "external_id": "28c5353b8bb34984a8bd4169ba94c606@eosc-federation.eu",
-        "external_method": "eosc_aai",
-        "user": {
-            "email": "jane.doe@example.org",
-            "profile": {
-                "full_name": "Jane Doe",
-            },
-        },
-        "active": True,
-    }
-
-    return example_data, example_account_info
-
-
-@pytest.fixture(scope="session")
-def orcid_bio():
-    """ORCID response fixture."""
-    file_path = os.path.join(os.path.dirname(__file__), "data/orcid_bio.json")
-    with open(file_path) as response_file:
-        data = json.load(response_file)
-    return data
-
-
-@pytest.fixture()
-def user(app_with_userprofiles):
+def users(app):
     """Create users."""
     with db.session.begin_nested():
-        datastore = app_with_userprofiles.extensions["security"].datastore
+        datastore = app.extensions["security"].datastore
         user1 = datastore.create_user(
             email="info@inveniosoftware.org",
             password="tester",
             active=True,
             username="mynick",
         )
-    db.session.commit()
-    return user1
-
-
-@pytest.fixture()
-def user_rest(app_rest_with_userprofiles):
-    """Create users."""
-    with db.session.begin_nested():
-        datastore = app_rest_with_userprofiles.extensions["security"].datastore
-        user1 = datastore.create_user(
-            email="info@inveniosoftware.org",
+        user2 = datastore.create_user(
+            email="existing@inveniosoftware.org",
             password="tester",
             active=True,
-            username="mynick",
+            username="deus-existing",
+        )
+        user3 = datastore.create_user(
+            email="test2@inveniosoftware.org",
+            password="tester",
+            active=True,
+            username="test2",
+        )
+        user4 = datastore.create_user(
+            email="test3@inveniosoftware.org",
+            password="tester",
+            active=True,
+            username="test3",
         )
     db.session.commit()
-    return user1
+    return [user1, user2, user3, user4]
 
 
 @pytest.fixture()
@@ -586,58 +252,3 @@ def form_test_data():
             "username": "test123",
         },
     }
-
-
-@pytest.fixture()
-def example_keycloak_token():
-    """Keycloak example data."""
-    file_path = os.path.join(
-        os.path.dirname(__file__), "data/keycloak_token_response.json"
-    )
-
-    with open(file_path) as token_file:
-        token = json.load(token_file)
-
-    return token
-
-
-@pytest.fixture()
-def example_keycloak_userinfo():
-    """Keycloak example user info response."""
-    file_path = os.path.join(
-        os.path.dirname(__file__), "data/keycloak_userinfo_response.json"
-    )
-
-    with open(file_path) as response_file:
-        response = json.load(response_file)
-
-    return OAuthResponse(
-        resp=None,
-        content=json.dumps(response),
-        content_type="application/json",
-    )
-
-
-@pytest.fixture()
-def example_keycloak_realm_info():
-    """Keycloak example realm info."""
-    file_path = os.path.join(os.path.dirname(__file__), "data/keycloak_realm_info.json")
-
-    with open(file_path) as info_file:
-        realm_info = json.load(info_file)
-
-    return realm_info
-
-
-@pytest.fixture()
-def example_keycloak_public_key():
-    """Keycloak example public key."""
-    return (
-        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyZ5aoSIieF5vWOg4O8xTR"
-        "lwWgs032Fuv7kvSXVLbE1XW+wlagD2asZ27U18A290RE3aK8zW4Bhtj8Zad/Xy1gA"
-        "XYuuHNriNELBTm+WuJyA67bYvBB0QAKSIlDmbjc6btcgFJAyq0vNd0riwvsQJw5so"
-        "RNT1eyrz12Z+yzCnSB5kO16ur2tzCxts+hkiUmznKcaPXDcbaJIUfyGMmSZLDk924"
-        "GDFwOhLG01wcegmxUf48WqCQSfjzwudhubhJTSnNyhx8ndKUXKa3eGsV6Lub/u2di"
-        "FZ+3rJGEbEKFUbFNPTJfslXh+mnH89/ZM8mZDb4V8YNX1lafSeJdvC7nnvvyQIDAQ"
-        "AB"
-    )

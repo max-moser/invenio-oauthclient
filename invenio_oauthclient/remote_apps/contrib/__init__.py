@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 TU Wien.
 # SPDX-License-Identifier: MIT
 
-"""Pre-configured :class:`RemoteApp` subclasses for well-known providers."""
+"""Pre-configured ``RemoteApp`` subclasses for well-known providers."""
 
 from .cern import CernRemoteApp, CernSandboxRemoteApp
 from .cern_openid import CernOpenIDRemoteApp

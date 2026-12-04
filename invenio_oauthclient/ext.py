@@ -31,6 +31,8 @@ from .utils import (
 
 
 class AuthlibInvenioIntegration(AuthlibFlaskIntegration):
+    """Authlib integration that resolves remote app config from the app."""
+
     @staticmethod
     def load_config(oauth: OAuth, name: str, params: list[str]):
         """Look through the app config to find values for the given remote app."""

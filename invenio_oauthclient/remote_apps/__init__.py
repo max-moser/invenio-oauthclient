@@ -1,3 +1,5 @@
+"""Pre-configured remote applications for the OAuth client."""
+
 from .base import RemoteApp as BaseRemoteApp
 from .contrib import (
     CernOpenIDRemoteApp,
