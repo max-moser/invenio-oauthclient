@@ -59,7 +59,7 @@ class RemoteApp(ABC):
         self.logout_url = logout_url
 
         if isinstance(server_metadata, str):
-            self.server_metadata_url = server_metadata
+            self.server_metadata_url = self.ensure_discovery_url(server_metadata)
         else:
             self.server_metadata = asdict(server_metadata)
             self.client_kwargs.update(self.server_metadata.pop("client_kwargs", {}))
@@ -71,6 +71,15 @@ class RemoteApp(ABC):
             return self._hidden()
         else:
             return self._hidden
+
+    def ensure_discovery_url(self, url: str) -> str:
+        """Return a full OIDC discovery URL for the given issuer/discovery URL."""
+        suffix = ".well-known/openid-configuration"
+
+        if not url or url.endswith(suffix):
+            return url
+
+        return f"{url.rstrip('/')}/{suffix}"
 
     def register(self, oauth: OAuth) -> FlaskOAuth2App:
         # Drop unset metadata values so that, e.g., an empty ``userinfo_endpoint``
