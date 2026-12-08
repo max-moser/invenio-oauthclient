@@ -133,6 +133,16 @@ class RemoteApp(ABC):
         the ``extra_user_info`` values may save a network round trip.
         """
 
+    def update_user_info(
+        self, user: User, user_info: UserInfo, access_token: str
+    ) -> None:
+        """Refresh stored user information on every login.
+
+        This hook runs on each (successful) login, after registration.
+        Subclasses may override it to e.g. re-fetch the user's profile from the
+        provider and update the user's account data  or``RemoteAccount`` extra data.
+        """
+
     def finalize_login(
         self,
         user: User,

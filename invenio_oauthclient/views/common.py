@@ -139,6 +139,7 @@ def core_authorized_handler(remote_app: RemoteApp) -> str | None:
         refresh_token=token.get("refresh_token"),
         expires_at=parse_expires_at(token.get("expires_at")),
     )
+    remote_app.update_user_info(user, user_info, access_token)
     _handle_unmanaged_roles(
         remote_app=remote_app, user_info=user_info, access_token=access_token
     )
