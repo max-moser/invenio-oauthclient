@@ -26,9 +26,6 @@ from .utils import (
     refresh_token,
 )
 
-# from flask_oauthlib.client import OAuth as FlaskOAuth
-from flask_oauthlib.client import OAuthRemoteApp  # noqa isort:skip
-
 
 class AuthlibInvenioIntegration(AuthlibFlaskIntegration):
     @staticmethod
