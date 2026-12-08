@@ -45,11 +45,9 @@ class ORCIDRemoteApp(OIDCRemoteApp):
         """Build the Invenio user info from the ORCID claims."""
         external_id = id_token.get("sub") or extra_user_info.get("sub")
         full_name = id_token.get("name") or extra_user_info.get("name")
-        email = id_token.get("email") or extra_user_info.get("email")
 
         return UserInfo(
             user={
-                "email": email,
                 "profile": {"full_name": full_name},
             },
             external_id=external_id,

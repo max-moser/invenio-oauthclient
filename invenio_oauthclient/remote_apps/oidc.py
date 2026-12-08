@@ -29,10 +29,9 @@ class OIDCRemoteApp(RemoteApp):
         )
 
         user = {
-            "active": True,
             "email": email,
-            "username": (username or email.split("@")[0]).replace(".", "_"),
-            "user_profile": {
+            "profile": {
+                "username": (username or email.split("@")[0]).replace(".", "_"),
                 "full_name": full_name,
                 "affiliations": affiliations,
             },

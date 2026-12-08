@@ -76,10 +76,9 @@ class GitHubRemoteApp(RemoteApp):
         """Build the Invenio user info from the GitHub profile."""
         return UserInfo(
             user={
-                "active": True,
                 "email": extra_user_info["email"],
-                "username": extra_user_info["login"],
-                "user_profile": {
+                "profile": {
+                    "username": extra_user_info["login"],
                     "full_name": extra_user_info["name"],
                 },
             },
