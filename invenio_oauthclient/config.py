@@ -318,8 +318,6 @@ setting ``remote_app`` in your remote application configuration.
 from .remote_apps import OIDCRemoteApp
 from .utils import _create_registrationform
 
-OAUTHCLIENT_CLIENTS = []
-
 OAUTHCLIENT_REMOTE_APPS = [
     # Randomized test OP: https://oauth.sdk42.com/
     # keyword: "hosted mock oidc provider"
