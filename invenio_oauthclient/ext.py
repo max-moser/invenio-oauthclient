@@ -25,6 +25,7 @@ from .utils import (
     oauth_logout_handler,
     obj_or_import_string,
     refresh_token,
+    resolve_remote_app_credentials,
 )
 
 
@@ -70,6 +71,7 @@ class _OAuthClientState:
                     f"Multiple OAuthClient remote apps use the same name ('{remote_app.name}'), only one will be registered!"
                 )
 
+            resolve_remote_app_credentials(app, remote_app)
             self.clients[remote_app.name] = remote_app
             remote_app.register(self.oauth)
 

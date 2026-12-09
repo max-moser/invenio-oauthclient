@@ -527,3 +527,34 @@ def refresh_token(remote_app_name: str, token, refresh_token=None, access_token=
             parse_expires_at(token.get("expires_at")),
         )
         db.session.commit()
+
+
+def resolve_remote_app_credentials(app: App, remote_app: RemoteApp) -> None:
+    """Resolve the remote app's client ID and secret from the app config.
+
+    The credentials are taken either from a configured dictionary
+    ``{NAME}_APP_CREDENTIALS`` containing ``client_id`` and ``client_secret``,
+    or ``consumer_key`` and ``consumer_secret`` values.
+    If they're not set, ``{NAME}_APP_CLIENT_ID`` and ``{NAME}_APP_CLIENT_SECRET``
+    will be used.
+    If they're also not set, the remote app's set ``client_id`` and ``client_secret``
+    values are used.
+    """
+    upper_name = remote_app.name.upper().replace("-", "_")
+    credentials_key = f"{upper_name}_APP_CREDENTIALS"
+    client_id_key = f"{upper_name}_APP_CLIENT_ID"
+    client_secret_key = f"{upper_name}_APP_CLIENT_SECRET"
+
+    credentials = app.config.get(credentials_key, {})
+    remote_app.client_id = (
+        credentials.get("client_id")
+        or credentials.get("consumer_key")
+        or app.config.get(client_id_key)
+        or remote_app.client_id
+    )
+    remote_app.client_secret = (
+        credentials.get("client_secret")
+        or credentials.get("consumer_secret")
+        or app.config.get(client_secret_key)
+        or remote_app.client_secret
+    )
