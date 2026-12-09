@@ -18,6 +18,7 @@ class GitHubRemoteApp(RemoteApp):
 
     def __init__(
         self,
+        name: str = "github",
         access_token_url: str = "https://github.com/login/oauth/access_token",
         authorize_url: str = "https://github.com/login/oauth/authorize",
         api_base_url: str = "https://api.github.com/",
@@ -29,7 +30,7 @@ class GitHubRemoteApp(RemoteApp):
     ):
         """Constructor."""
         super().__init__(
-            name="github",
+            name=name,
             server_metadata=ServerMetadata(
                 access_token_url=access_token_url,
                 authorize_url=authorize_url,
