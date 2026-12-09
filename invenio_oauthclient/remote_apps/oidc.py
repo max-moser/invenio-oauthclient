@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 TU Wien.
 # SPDX-License-Identifier: MIT
 
-from authlib.oauth2.client import OAuth2Client
+"""Base remote app implementation for OpenID Connect providers."""
+
 from flask import current_app
 from requests import HTTPError
 
@@ -41,16 +42,3 @@ class OIDCRemoteApp(RemoteApp):
         extra_data = {}
 
         return UserInfo(user, external_id, external_method, extra_data)
-
-
-class SDK42RemoteApp(OIDCRemoteApp):
-    def register_compliance_fixes(self, session: OAuth2Client):
-        def _set_missing_access_token(resp):
-            data = resp.json()
-            data["access_token"] = "some_access_token"
-            resp.json = lambda: data
-            return resp
-
-        session.register_compliance_hook(
-            "access_token_response", _set_missing_access_token
-        )
