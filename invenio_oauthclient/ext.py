@@ -9,6 +9,7 @@ from authlib.integrations.flask_client.integration import (
     FlaskIntegration as AuthlibFlaskIntegration,
 )
 from flask import request
+from flask.sansio.app import App
 from flask_login import user_logged_out
 from flask_menu import current_menu
 from flask_principal import identity_loaded
@@ -38,7 +39,7 @@ class AuthlibInvenioIntegration(AuthlibFlaskIntegration):
 class _OAuthClientState:
     """OAuth client state storing registered actions."""
 
-    def __init__(self, app):
+    def __init__(self, app: App | None = None):
         """Initialize state."""
         self.app = app
 
@@ -77,7 +78,7 @@ class _OAuthClientState:
                 "Multiple OAuthClient remote apps are using the same Client ID, this will behave unexpectedly!"
             )
 
-    def init_config(self, app):
+    def init_config(self, app: App):
         """Initialize configuration."""
         for k in dir(config):
             if k.startswith("OAUTHCLIENT_"):
@@ -87,12 +88,12 @@ class _OAuthClientState:
 class InvenioOAuthClient:
     """Invenio Oauthclient extension."""
 
-    def __init__(self, app=None):
+    def __init__(self, app: App | None = None):
         """Extension initialization."""
         if app:
             self._state = self.init_app(app)
 
-    def init_app(self, app):
+    def init_app(self, app: App):
         """Flask application initialization."""
         state = _OAuthClientState(app)
         app.extensions["invenio-oauthclient"] = state
@@ -102,12 +103,12 @@ class InvenioOAuthClient:
 class InvenioOAuthClientREST:
     """Invenio Oauthclient extension."""
 
-    def __init__(self, app=None):
+    def __init__(self, app: App | None = None):
         """Extension initialization."""
         if app:
             self._state = self.init_app(app)
 
-    def init_app(self, app):
+    def init_app(self, app: App):
         """Flask application initialization."""
         state = _OAuthClientState(app)
 
@@ -115,14 +116,14 @@ class InvenioOAuthClientREST:
         return state
 
 
-def finalize_app(app):
+def finalize_app(app: App):
     """Finalize app."""
     override_template_configuration(app)
     init_index_menu(app)
     post_ext_init(app)
 
 
-def override_template_configuration(app):
+def override_template_configuration(app: App):
     """Override template configuration."""
     template_key = app.config.get(
         "OAUTHCLIENT_TEMPLATE_KEY",
@@ -137,7 +138,7 @@ def override_template_configuration(app):
         )
 
 
-def init_index_menu(app):
+def init_index_menu(app: App):
     """Init index menu."""
 
     def active_when():
@@ -163,7 +164,7 @@ def init_index_menu(app):
     )
 
 
-def post_ext_init(app):
+def post_ext_init(app: App):
     """Setup blueprint."""
     app.config.setdefault(
         "OAUTHCLIENT_SITENAME",
