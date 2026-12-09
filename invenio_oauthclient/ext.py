@@ -18,6 +18,7 @@ from invenio_i18n import lazy_gettext as _
 from invenio_theme.proxies import current_theme_icons
 
 from . import config
+from .back_compat import is_legacy_config, translate_legacy_remote_apps
 from .remote_apps.base import RemoteApp
 from .utils import (
     fetch_token,
@@ -61,8 +62,14 @@ class _OAuthClientState:
         # Add remote applications
         self.oauth.init_app(app)
 
+        # Attempt to translate legacy ``OAUTHCLIENT_REMOTE_APPS`` configuration
+        remote_apps = app.config.get("OAUTHCLIENT_REMOTE_APPS", [])
+        if is_legacy_config(remote_apps):
+            remote_apps = translate_legacy_remote_apps(app, remote_apps)
+            app.config["OAUTHCLIENT_REMOTE_APPS"] = remote_apps
+
         self.clients = {}
-        for remote_app_config in app.config.get("OAUTHCLIENT_REMOTE_APPS", []):
+        for remote_app_config in remote_apps:
             remote_app = obj_or_import_string(remote_app_config)
             assert isinstance(remote_app, RemoteApp)
 
