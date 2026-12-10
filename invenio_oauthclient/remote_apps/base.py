@@ -149,6 +149,19 @@ class RemoteApp(ABC):
         provider and update the user's account data  or``RemoteAccount`` extra data.
         """
 
+    def resolve_matching_user(
+        self, user_info: UserInfo, access_token: str | None = None
+    ) -> User | None:
+        """Find the local user that matches the given remote user info.
+
+        This method is called as a fallback to find a a local user matching the
+        given information, if the dedicated database models for linking local users
+        with external accounts fails.
+        By default, matching via email addresses is attempted.
+        """
+        if email := user_info.user.get("email"):
+            return db.session.query(User).filter_by(email=email).one_or_none()
+
     def finalize_login(
         self,
         user: User,

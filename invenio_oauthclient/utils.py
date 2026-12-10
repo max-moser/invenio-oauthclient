@@ -79,8 +79,8 @@ def oauth_get_user(
 ) -> User | None:
     """Retrieve user object for the given request.
 
-    Uses either the access token or extracted account information to retrieve
-    the user object.
+    First tries to retrieve the user object via the dedicated database models.
+    If that fails, let the remote app itself try to find the matching user.
     """
     if access_token:
         token = RemoteToken.get_by_token(remote_app.client_id, access_token)
@@ -95,8 +95,10 @@ def oauth_get_user(
         if user:
             return user
 
-        if email := user_info.user.get("email"):
-            return db.session.query(User).filter_by(email=email).one_or_none()
+        # If we couldn't find a matching user via the dedicated links,
+        # let the remote app decide how to match (default: via email)
+        return remote_app.resolve_matching_user(user_info, access_token=access_token)
+
     return None
 
 
