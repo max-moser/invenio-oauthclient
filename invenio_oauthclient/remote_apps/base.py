@@ -13,6 +13,7 @@ from authlib.oauth2.client import OAuth2Client
 from flask import session
 from invenio_accounts.models import User
 from invenio_db import db
+from sqlalchemy import exists
 
 from ..data import GroupInfo, LazyDict, ServerMetadata, UserInfo
 from ..models import RemoteAccount, RemoteToken, UserIdentity
@@ -157,10 +158,18 @@ class RemoteApp(ABC):
         This method is called as a fallback to find a a local user matching the
         given information, if the dedicated database models for linking local users
         with external accounts fails.
-        By default, matching via email addresses is attempted.
+        By default, matching via email addresses is attempted (but only considering
+        users that don't have a ``UserIdentity`` for this remote app yet).
         """
+        is_unlinked = ~exists().where(
+            UserIdentity.id_user == User.id,
+            UserIdentity.method == self.name,
+        )
+
         if email := user_info.user.get("email"):
-            return db.session.query(User).filter_by(email=email).one_or_none()
+            return db.session.scalars(
+                db.select(User).where(is_unlinked, User.email == email)
+            ).one_or_none()
 
     def finalize_login(
         self,
