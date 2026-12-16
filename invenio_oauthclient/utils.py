@@ -292,7 +292,7 @@ def filter_user_info(user_info, precedence_mask):
     """
     # for each of the user info values, check if they are supposed
     # to take precedence over user input (as per precedence mask)
-    for key, user_info_value in list(user_info.items()):
+    for key, user_info_value in user_info.items():
         precedence_value = precedence_mask.get(key, True)
         info_val_dict = isinstance(user_info_value, dict)
         prec_val_dict = isinstance(precedence_value, dict)
@@ -332,7 +332,7 @@ def patch_dictionary(orig_dict, patch_dict):
 def remove_csrf_tokens(user_data):
     """Remove CSRF tokens from the user data."""
     user_data.pop("csrf_token", None)
-    for key, value in list(user_data.items()):
+    for value in user_data.values():
         if isinstance(value, dict):
             remove_csrf_tokens(value)
 
@@ -340,7 +340,7 @@ def remove_csrf_tokens(user_data):
 def remove_none_values(user_data):
     """Remove None values from the user data."""
     del_keys = []
-    for key, value in list(user_data.items()):
+    for key, value in user_data.items():
         if isinstance(value, dict):
             remove_none_values(value)
             if value == {}:
