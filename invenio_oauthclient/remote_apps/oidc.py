@@ -18,8 +18,8 @@ class OIDCRemoteApp(RemoteApp):
         try:
             remote_user_info = self.client.userinfo()
             return dict(remote_user_info)
-        except HTTPError as e:
-            current_app.logger.error(e)
+        except HTTPError:
+            current_app.logger.exception("Could not fetch more user information")
             return {}
 
     def parse_user_info(self, id_token: dict, extra_user_info: dict) -> UserInfo:

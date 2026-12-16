@@ -78,8 +78,8 @@ def core_authorized_handler(remote_app: RemoteApp) -> str | None:
     # Note: Authlib takes care of ID token validation (aud, iss, etc.)
     try:
         token = remote_app.client.authorize_access_token()
-    except (AuthlibOAuthError, JoseError) as e:
-        current_app.logger.error(e)
+    except (AuthlibOAuthError, JoseError):
+        current_app.logger.exception("User authorization failed.")
         flash("Authentication failed.", category="error")
         return "/"
 
