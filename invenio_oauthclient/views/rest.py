@@ -57,7 +57,7 @@ def response_handler(url: str, payload: dict | None = None):
 rest_blueprint = Blueprint("invenio_oauthclient_rest", __name__, url_prefix="/oauth")
 
 
-@rest_blueprint.route("/login/<remote_app:remote_app>")
+@rest_blueprint.route("/login/<remote_app:remote_app>", methods=["GET"])
 @link_only_requires_login
 def login(remote_app: RemoteApp):
     """Start the authentication workflow with the given remote app."""
@@ -68,8 +68,9 @@ def login(remote_app: RemoteApp):
     return remote_app.client.authorize_redirect(redirect_url)
 
 
-@rest_blueprint.route("/authorized/<remote_app:remote_app>/")  # for back-compat
-@rest_blueprint.route("/authorized/<remote_app:remote_app>")
+# allow a trailing slash for back-compat
+@rest_blueprint.route("/authorized/<remote_app:remote_app>/", methods=["GET"])
+@rest_blueprint.route("/authorized/<remote_app:remote_app>", methods=["GET"])
 @link_only_requires_login
 def oauth_authorize(remote_app: RemoteApp):
     """Handle the OAuth callback after the provider redirected the user back."""
@@ -124,7 +125,7 @@ def register(remote_app: RemoteApp):
     )
 
 
-@rest_blueprint.route("/disconnect/<remote_app:remote_app>")
+@rest_blueprint.route("/disconnect/<remote_app:remote_app>", methods=["GET"])
 @require_more_than_one_external_account
 def disconnect(remote_app: RemoteApp):
     """Unlink the remote account of the current user from the given provider."""
