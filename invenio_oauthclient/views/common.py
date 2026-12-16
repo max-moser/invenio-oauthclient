@@ -111,7 +111,6 @@ def core_authorized_handler(remote_app: RemoteApp) -> str | None:
             pass
 
     else:
-        flash(f"User not found for user info: {user_info.user}")
         # Try to register the user with the information that we have
         form = create_csrf_disabled_registrationform(remote_app)
         fill_form(form, user_info.user)

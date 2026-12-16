@@ -6,7 +6,6 @@
 from flask import (
     Blueprint,
     current_app,
-    flash,
     redirect,
     request,
     session,
@@ -73,7 +72,6 @@ def register(remote_app: RemoteApp):
         try:
             return _render_signup_form(remote_app, form, user_info.user)
         except KeyError:
-            flash("Could not find the user information from the login in the session.")
             return redirect("/")
 
     elif not form.validate_on_submit():
