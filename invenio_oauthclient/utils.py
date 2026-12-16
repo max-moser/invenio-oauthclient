@@ -452,7 +452,6 @@ def _render_signup_form(remote_app: RemoteApp, form, account_info: dict):
     return render_template(
         current_app.config["OAUTHCLIENT_SIGNUP_TEMPLATE"],
         form=form,
-        # remote=remote,
         app_title=remote_app.title,
         app_description=remote_app.description,
         app_icon=remote_app.icon,
