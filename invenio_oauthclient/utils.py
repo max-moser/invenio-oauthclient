@@ -493,7 +493,9 @@ def fetch_token(remote_app_name: str):
     return session.get(session_key, None)
 
 
-def refresh_token(remote_app_name: str, token, refresh_token=None, access_token=None):
+def refresh_token(
+    remote_app_name: str, token, refresh_token=None, access_token=None, user_id=None
+):
     """Refresh the stored token for a remote app, persisting it to the session.
 
     This is used by the Authlib ``token_updater`` callback to keep the session and
@@ -501,34 +503,24 @@ def refresh_token(remote_app_name: str, token, refresh_token=None, access_token=
     """
     # TODO this needs to be tested!
     remote_app = current_oauthclient.clients[remote_app_name]
-    if not current_user.is_authenticated:
-        return
 
-    stored_token = None
-    if refresh_token:
-        stored_token = (
-            db.session.query(RemoteToken)
-            .join(RemoteAccount)
-            .filter(
-                RemoteToken.refresh_token == refresh_token,
-                RemoteAccount.user_id == current_user.id,
-                RemoteAccount.client_id == remote_app.client_id,
-            )
-            .first()
-        )
-    elif access_token:
-        stored_token = (
-            db.session.query(RemoteToken)
-            .join(RemoteAccount)
-            .filter(
-                RemoteToken.access_token == access_token,
-                RemoteAccount.user_id == current_user.id,
-                RemoteAccount.client_id == remote_app.client_id,
-            )
-            .first()
-        )
+    filters = [RemoteAccount.client_id == remote_app.client_id]
+    if refresh_token is not None:
+        filters.append(RemoteToken.refresh_token == refresh_token)
+    elif access_token is not None:
+        filters.append(RemoteToken.access_token == access_token)
     else:
         return
+
+    # In background tasks, `current_user` may not be available; due to the high entropy
+    # of the remote/access tokens, this should still be fine without the `user_id`
+    # being supplied explicitly in that case
+    if user_id is not None or (current_user and current_user.is_authenticated):
+        filters.append(RemoteAccount.user_id == (user_id or current_user.id))
+
+    stored_token = (
+        db.session.query(RemoteToken).join(RemoteAccount).filter(*filters).first()
+    )
 
     if stored_token:
         stored_token.update_token(
