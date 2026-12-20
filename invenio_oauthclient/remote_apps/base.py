@@ -111,6 +111,11 @@ class RemoteApp(ABC):
     def register_compliance_fixes(self, session: OAuth2Client) -> None:
         """Register compliance fixes for the ``authlib`` client."""
 
+    def refresh_token(self, refresh_token: str, **kwargs) -> dict:
+        """Refresh an access token via the underlying Authlib client."""
+        with self.client._get_oauth_client() as client_session:
+            return client_session.refresh_token(refresh_token, **kwargs)
+
     def get_groups(self, user_info: UserInfo, access_token: str) -> list[GroupInfo]:
         """Get the unmanaged groups/roles for the user.
 
