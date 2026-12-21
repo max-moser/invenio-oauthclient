@@ -9,7 +9,7 @@
 from .ext import InvenioOAuthClient, InvenioOAuthClientREST
 from .proxies import current_oauthclient
 
-__version__ = "8.9.10"
+__version__ = "9.9.9"
 
 __all__ = (
     "InvenioOAuthClient",
